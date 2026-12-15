@@ -1,0 +1,77 @@
+name: forge
+
+x-forge-image: &forge-image
+  image: forge-runtime:${FORGE_IMAGE_TAG:-dev}
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+x-forge-environment: &forge-environment
+  FORGE_ENV: ${FORGE_ENV:-development}
+  FORGE_LOG_LEVEL: ${FORGE_LOG_LEVEL:-INFO}
+  FORGE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres:5432/${POSTGRES_DB:-forge}
+  FORGE_DATABASE_POOL_MIN_SIZE: ${FORGE_DATABASE_POOL_MIN_SIZE:-1}
+  FORGE_DATABASE_POOL_MAX_SIZE: ${FORGE_DATABASE_POOL_MAX_SIZE:-10}
+  FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS: ${FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS:-5}
+  FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS: ${FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS:-5}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forge}
+      POSTGRES_DB: ${POSTGRES_DB:-forge}
+    ports:
+      - "5432:5432"
+    volumes:
+      - forge-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forge} -d ${POSTGRES_DB:-forge}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  postgres-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forge}
+      POSTGRES_DB: forge_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forge} -d forge_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  api:
+    <<: *forge-image
+    command: ["forge-api"]
+    environment: *forge-environment
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+
+  test:
+    image: forge-runtime-test:${FORGE_IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    profiles: ["test"]
+    command: ["pytest", "tests/integration/test_postgres.py", "-v"]
+    environment:
+      FORGE_TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres-test:5432/forge_test
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+
+volumes:
+  forge-postgres-data:

@@ -1,0 +1,91 @@
+"""FastAPI composition root; business capabilities arrive in later milestones."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from forge import __version__
+from forge.infrastructure.database.connectivity import DatabaseConnectivity, PoolSettings
+from forge.settings import get_settings
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    milestone: str
+
+
+class ReadinessResponse(BaseModel):
+    status: str
+    database: str
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    app.state.database = DatabaseConnectivity(
+        settings.database_url,
+        PoolSettings(
+            min_size=settings.database_pool_min_size,
+            max_size=settings.database_pool_max_size,
+            acquire_timeout_seconds=settings.database_pool_acquire_timeout_seconds,
+            command_timeout_seconds=settings.database_command_timeout_seconds,
+        ),
+    )
+    try:
+        yield
+    finally:
+        await app.state.database.close()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Forge API",
+        version=__version__,
+        description="Sprint 0 health surface; workflow APIs are not implemented yet.",
+        lifespan=lifespan,
+    )
+
+    @app.get("/health/live", tags=["operations"])
+    async def liveness() -> HealthResponse:
+        return HealthResponse(status="ok", version=__version__, milestone="sprint-0")
+
+    @app.get("/health/ready", tags=["operations"])
+    async def readiness() -> JSONResponse:
+        try:
+            database_ready = await app.state.database.ping()
+        except (OSError, TimeoutError):
+            database_ready = False
+        response = ReadinessResponse(
+            status="ready" if database_ready else "not_ready",
+            database="up" if database_ready else "unavailable",
+        )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK
+            if database_ready
+            else status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=response.model_dump(),
+        )
+
+    return app
+
+
+app = create_app()
+
+
+def run() -> None:
+    settings = get_settings()
+    uvicorn.run(
+        "apps.api.main:app",
+        host=settings.api_host,
+        port=settings.api_port,
+        log_level=settings.log_level.lower(),
+    )
+
+
+if __name__ == "__main__":
+    run()

@@ -1,0 +1,33 @@
+"""Process configuration loaded from environment variables."""
+
+from functools import lru_cache
+
+from pydantic import Field, PostgresDsn
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Settings shared by Forge process entrypoints."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="FORGE_",
+        env_file=".env",
+        extra="ignore",
+    )
+
+    environment: str = "development"
+    log_level: str = "INFO"
+    database_url: PostgresDsn = Field(
+        default_factory=lambda: PostgresDsn("postgresql+asyncpg://forge:forge@localhost:5432/forge")
+    )
+    database_pool_min_size: int = Field(default=1, ge=0)
+    database_pool_max_size: int = Field(default=10, ge=1, le=100)
+    database_pool_acquire_timeout_seconds: float = Field(default=5, gt=0, le=60)
+    database_command_timeout_seconds: float = Field(default=5, gt=0, le=60)
+    api_host: str = "0.0.0.0"  # noqa: S104 - container processes must listen on all interfaces
+    api_port: int = Field(default=8000, ge=1, le=65535)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

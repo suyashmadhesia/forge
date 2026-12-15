@@ -1,0 +1,261 @@
+# FORGE Architecture Map
+
+**Status:** Living implementation index  
+**Current phase:** Sprint 0 complete locally; M1 ready to start  
+**Runtime code:** Foundation/health/connectivity only; workflow execution not implemented  
+**Canonical requirements:** `BACKEND_IMPLEMENTATION_PLAN.md`, accepted ADRs, and the source architecture document  
+**Low-level design:** `docs/architecture/low-level-design.md` is binding for class/function and concurrency design  
+**Update rule:** Change this file in the same commit as any module, contract, state, dependency, process, or implementation-status change.
+
+This is the concise map for contributors and AI agents. It distinguishes **planned** structure from **implemented** behavior so the roadmap is never mistaken for working code.
+
+## 1. System in one paragraph
+
+Forge validates and versions DAG workflows, creates durable executions in PostgreSQL, schedules tasks whose dependencies succeeded, and lets distributed workers claim and execute them. Expiring leases recover abandoned work; fencing tokens reject stale commits. Attempts, checkpoints, events, and outbox records make execution inspectable and recoverable. AI providers and tools are optional adapters, never core scheduler dependencies.
+
+## 2. Current implementation inventory
+
+| Area | Status | Current artifact |
+|---|---|---|
+| Guardrails | Implemented | `AGENTS.md` |
+| Session checkpoint | Implemented | `PROJECT_STATE.md` |
+| Architecture map | Implemented | `ARCHITECTURE.md` |
+| Backend roadmap | Implemented | `BACKEND_IMPLEMENTATION_PLAN.md` |
+| Python package/tooling | Implemented | `pyproject.toml`, `uv.lock`, Ruff, mypy, pytest |
+| Docker image/Compose | Implemented for Sprint 0 | `Dockerfile`, `compose.yaml`; separate process containers from M3 |
+| Health API/configuration | Implemented | `apps/api/main.py`, `forge/settings.py` |
+| Bounded PostgreSQL connectivity | Implemented | `forge/infrastructure/database/connectivity.py`; asyncpg pool/timeouts |
+| CI workflow | Configured; remote run pending | `.github/workflows/ci.yml` |
+| Core DAG/executor | Planned | M1 / Sprint 1 |
+| PostgreSQL persistence/API | Planned | M2 / Sprints 2–4 |
+| Distributed workers | Planned | M3 / Sprints 5–7 |
+| Recovery/reliability | Planned | M4 / Sprints 8–11 |
+| AI runtime | Planned | M5 / Sprints 12–14 |
+| Observability | Planned | M6 / Sprints 15–16 |
+| Benchmarks | Planned | M7 / Sprints 17–19 |
+| Production hardening | Planned | M8 / Sprints 20–23 |
+| Frontend | Deferred | After backend handoff gates |
+
+## 3. Runtime topology
+
+```text
+Client / Python SDK
+        |
+        v
+[api container] --------------------+
+        |                           |
+        v                           |
+[PostgreSQL container] <------------+---- [scheduler container]
+ definitions/state/attempts/events         scheduling/recovery
+        ^
+        |
+[worker container x N] ---> trusted task handlers
+        |                         |             |
+        +---- heartbeats/claims   |             +--> external tools
+        +---- guarded commits     +-----------------> AI providers
+
+One-shot [migrate container] runs before compatible application rollout.
+All Forge containers use the same immutable Forge image with different commands.
+```
+
+### Process commands (planned contract)
+
+| Container command | Responsibility |
+|---|---|
+| `forge-api` | FastAPI management API |
+| `forge-scheduler` | Scheduling, reconciliation, deadlines, and recovery loops |
+| `forge-worker` | Registration, heartbeat, claims, execution, renewal, commits, drain |
+| `forge-migrate` | One-shot Alembic upgrade and migration verification |
+
+The command names are implemented in `pyproject.toml`. `forge-api` currently serves liveness/readiness; the other commands exit with explicit not-implemented messages until their milestones. The API, scheduler, and workers are separate processes/containers in production-like tests. PostgreSQL and optional telemetry services are not bundled into the Forge image.
+
+## 4. Dependency direction
+
+```text
+apps/api | apps/scheduler | apps/worker
+                  |
+             application
+                  |
+                core
+                  ^
+                  |
+ infrastructure / runtime / recovery / ai adapters
+```
+
+- Core contains no framework, database, telemetry-vendor, or provider imports.
+- Application services coordinate domain objects through ports and explicit transactions.
+- Infrastructure implements ports; entrypoints wire concrete dependencies.
+- AI depends on runtime/application ports, never the reverse.
+
+## 5. Module map and ownership
+
+Paths below are **targets unless marked implemented here**; do not create empty future directories.
+
+Implemented Sprint 0 contracts:
+
+- `apps.api.main:create_app()` builds the FastAPI health surface; `run()` starts uvicorn.
+- `apps.scheduler.main:run()`, `apps.worker.main:run()`, and `forge.infrastructure.database.migrate:run()` explicitly report their unimplemented milestone.
+- `forge.settings.Settings` loads `FORGE_*` environment configuration; `get_settings()` caches process settings.
+- `forge.infrastructure.database.connectivity.asyncpg_dsn()` converts the canonical SQLAlchemy URL for asyncpg.
+- `PoolSettings` defines bounded min/max connections and acquisition/command timeouts.
+- `DatabaseConnectivity.startup()` lazily creates one asyncpg pool per process adapter; `ping()` acquires from that bounded pool; `close()` releases it during shutdown.
+- `GET /health/live` returns version/milestone; `GET /health/ready` checks PostgreSQL and returns 200 when ready or 503 for connection failure.
+
+| Path | Owns | Must not own |
+|---|---|---|
+| `apps/api/` | HTTP wiring, dependencies, routes | Scheduling/business rules |
+| `apps/scheduler/` | Scheduler/recovery process lifecycle | Handler execution |
+| `apps/worker/` | Worker process lifecycle and wiring | Domain transition rules |
+| `forge/core/workflow/` | Definitions, DAG, validation, compiler, canonical form | Persistence or HTTP |
+| `forge/core/execution/` | Execution models, legal states/transitions | SQLAlchemy sessions |
+| `forge/core/task/` | Task models, handler/context protocols | Provider SDKs |
+| `forge/application/` | Workflow/execution/scheduler/worker/recovery use cases | Framework route code |
+| `forge/infrastructure/database/` | Models, sessions, repositories, constraints | Domain policy |
+| `forge/infrastructure/queue/` | PostgreSQL atomic claiming | Workflow business rules |
+| `forge/infrastructure/telemetry/` | Logs/traces/metrics adapters | Correctness authority |
+| `forge/runtime/` | Executor, worker loop, heartbeat, lease manager | Unguarded result commits |
+| `forge/recovery/` | Reaper, retry policy, checkpoints | Exactly-once claims |
+| `forge/ai/` | Providers, tools, context, streaming, usage | Core scheduler dependencies |
+| `sdk/python/forge_sdk/` | Python developer/client experience | Hidden server-side state |
+| `migrations/` | Versioned schema evolution | Manual untracked schema edits |
+| `tests/` | Unit/integration/concurrency/failure/benchmark evidence | Timing-only race assertions |
+| `examples/` | Simple, parallel, and AI workflows | Alternative runtime semantics |
+| `docs/` | Detailed architecture, ADRs, operations | Claims unsupported by evidence |
+
+## 6. Core contracts
+
+### Definition model
+
+- **Workspace:** tenant/authorization boundary.
+- **Workflow:** named logical definition within a workspace.
+- **WorkflowVersion:** immutable canonical DAG, definition hash, and task configuration.
+- **WorkflowTask:** stable key, handler name, dependencies, configuration, timeout, retry policy, optional capabilities.
+- Persisted definitions contain handler identifiers and serializable configuration, not live Python callables.
+
+### Runtime model
+
+- **Execution:** one invocation pinned to a workflow version and input.
+- **TaskExecution:** logical runtime instance of one workflow task.
+- **TaskAttempt:** append-only record of one worker's concrete effort.
+- **Worker:** registered process with capabilities and heartbeat.
+- **Checkpoint:** explicit serializable recovery boundary, not an interpreter snapshot.
+- **ExecutionEvent:** append-only lifecycle/audit record.
+- **OutboxEvent:** durable publication intent; consumers deduplicate by event ID.
+
+### M1 handler contract (recommended C-01; ratify in Sprint 1)
+
+An async handler receives an explicit execution context and dependency outputs and returns a serializable task output. M1 uses in-memory values; durable milestones enforce serialization and size limits. Exact signatures belong in code and public docs once implemented.
+
+## 7. State machines
+
+### Execution
+
+```text
+PENDING -> RUNNING -> COMPLETED | FAILED | TIMED_OUT
+                   -> CANCELLING -> CANCELLED | FAILED | TIMED_OUT
+```
+
+Terminal: `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`.
+
+### Task
+
+```text
+BLOCKED -> READY -> QUEUED -> RUNNING -> SUCCEEDED
+                           RUNNING -> RETRY_WAIT -> QUEUED
+                           RUNNING -> FAILED | TIMED_OUT | CANCELLED
+```
+
+Cancellation may move eligible non-running active states to `CANCELLED` under the documented policy. Terminal task states: `SUCCEEDED`, `FAILED`, `CANCELLED`, `TIMED_OUT`.
+
+All transitions go through centralized domain/application logic and guarded database updates. `READY` means dependencies are satisfied; `QUEUED` means available for claim; only due `QUEUED` rows are claimable (recommended C-02).
+
+## 8. Data and transaction map
+
+```text
+workspaces -> workflows -> workflow_versions -> workflow_tasks
+workflows/workflow_versions -> executions -> task_executions -> task_attempts
+                                             |          |
+                                             |          +-> checkpoints
+                                             +-> execution_events
+                                             +-> outbox_events
+workers -> task_attempts
+```
+
+Core tables: `workspaces`, `workflows`, `workflow_versions`, `workflow_tasks`, `executions`, `task_executions`, `task_attempts`, `workers`, `checkpoints`, `execution_events`, `outbox_events`.
+
+Atomic boundaries:
+
+1. Execution + initial task rows + initial event.
+2. Claim + owner/lease + fencing/attempt increments + attempt insert.
+3. Result + attempt completion + event/outbox + dependent readiness.
+4. Recovery + interrupted attempt + retry/terminal state + event/outbox.
+5. Cancellation request + lifecycle event; active work reconciles separately.
+
+Use database time for leases, retry availability, and deadlines. Validate indexes against actual query predicates and plans.
+
+## 9. Worker protocol
+
+1. Register stable worker identity and capabilities.
+2. Poll for due `QUEUED` work within configured capacity.
+3. Atomically claim with `FOR UPDATE SKIP LOCKED`, lease, fencing token, and attempt row.
+4. Start handler only after claim commit.
+5. Heartbeat and renew only currently owned valid leases.
+6. Commit only with matching worker/token/state/valid lease.
+7. On expiry, recovery locks/re-reads, interrupts the attempt, and applies bounded retry policy.
+8. Drain stops new claims and handles active work according to the documented shutdown policy.
+
+Stable task idempotency context: `{workspace_id}:{execution_id}:{task_key}`. Fencing protects Forge's database, not external side effects.
+
+## 10. API surface
+
+Base: `/api/v1`.
+
+- Workflows: create/list/get; publish/list versions.
+- Executions: start/get/cancel/retry/replay; list tasks/events.
+- Workers: register/heartbeat/drain.
+- Operations: liveness/readiness/metrics and bounded operational queries.
+
+Conventions: Pydantic v2 schemas, UTC timestamps, stable error codes, cursor pagination, payload limits, workspace authorization, and idempotent execution creation. Same idempotency key + same workflow version/canonical input returns the existing execution; different content returns `409 Conflict`.
+
+Task claiming/result commits are internal protocols initially. Remote-worker APIs and SSE/WebSocket execution streaming require separate ADRs.
+
+## 11. AI and observability boundaries
+
+AI adapters normalize explicit provider capabilities, tools, structured output, streaming, errors, and usage. They enforce provider timeouts, context/tool/cost budgets, output validation, retention, and redaction. Non-AI installations must not require provider SDKs.
+
+Logs/traces correlate workspace, workflow, execution, task, attempt, worker, and trace IDs where applicable. Metrics use bounded labels; never use execution/task/user IDs as Prometheus labels. Telemetry and event publication are not correctness authorities.
+
+## 12. Docker and release artifact
+
+- One multi-stage, non-root Forge image is the release artifact.
+- The same image digest runs API, scheduler, workers, and migrations with different commands.
+- Compose starts dependencies, runs migrations, then starts the process containers with health checks and graceful shutdown.
+- Integration/concurrency/failure tests have containerized commands; production-like tests use separate process containers.
+- Configuration and secrets are environment/secret-store inputs, never image layers.
+- PostgreSQL durability is external to the Forge image; backup/restore is a release gate.
+
+## 13. Decision register
+
+Accepted baseline decisions are ADR-0001 through ADR-0010 and ADR-0012 in the source architecture. ADR-0011 (outbox) is proposed and must be accepted before external consumers.
+
+Implementation clarifications C-01 through C-10 are listed in `BACKEND_IMPLEMENTATION_PLAN.md` Section 4.2. They are recommendations until ratified. Open research questions RQ-01 through RQ-12 remain open until evidence and an ADR settle them.
+
+When detailed ADR files are created, index them here:
+
+| ADR | Title | Status | File |
+|---|---|---|---|
+| ADR-0013 | Sprint 0 engineering toolchain | Accepted | `docs/decisions/ADR-0013-sprint0-engineering-toolchain.md` |
+| ADR-0014 | AWS production direction and evidence-gated scalability | Accepted direction; targets unvalidated | `docs/decisions/ADR-0014-aws-production-scalability.md` |
+
+## 14. Maintenance checklist
+
+After each implementation change, update as applicable:
+
+- [ ] Current implementation inventory and active milestone.
+- [ ] Module map with actual public classes/functions and their responsibilities.
+- [ ] State/API/schema/worker contracts and dependency direction.
+- [ ] Container commands, health checks, and deployment topology.
+- [ ] ADR index and research-decision status.
+- [ ] Linked tests and known limitations.
+
+Keep this file concise. Put detailed rationale in ADRs, exhaustive tasks in the implementation plan, and exact signatures in source code/API documentation. Do not duplicate generated API schemas or large code listings here.
