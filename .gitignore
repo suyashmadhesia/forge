@@ -26,6 +26,3 @@ htmlcov/
 .tmp/
 dist/
 build/
-BACKEND_IMPLEMENTATION_PLAN.md
-/docs/learning
-PROJECT_STATE.md
