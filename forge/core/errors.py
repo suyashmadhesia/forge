@@ -1,0 +1,24 @@
+"""Domain errors with stable machine-readable codes."""
+
+from enum import StrEnum
+
+
+class ErrorCode(StrEnum):
+    EMPTY_WORKFLOW = "EMPTY_WORKFLOW"
+    INVALID_TASK_KEY = "INVALID_TASK_KEY"
+    DUPLICATE_TASK_KEY = "DUPLICATE_TASK_KEY"
+    MISSING_DEPENDENCY = "MISSING_DEPENDENCY"
+    SELF_DEPENDENCY = "SELF_DEPENDENCY"
+    DUPLICATE_DEPENDENCY = "DUPLICATE_DEPENDENCY"
+    CYCLIC_DEPENDENCY = "CYCLIC_DEPENDENCY"
+
+
+class ForgeError(Exception):
+    def __init__(self, code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class WorkflowValidationError(ForgeError):
+    """The workflow definition cannot produce a valid execution plan."""

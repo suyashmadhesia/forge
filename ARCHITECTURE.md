@@ -1,8 +1,8 @@
 # FORGE Architecture Map
 
 **Status:** Living implementation index  
-**Current phase:** Sprint 0 complete locally; M1 ready to start  
-**Runtime code:** Foundation/health/connectivity only; workflow execution not implemented  
+**Current phase:** M1 compiler slice complete; executor next  
+**Runtime code:** Immutable definitions, deterministic compiler, health/connectivity; no task executor yet  
 **Canonical requirements:** `BACKEND_IMPLEMENTATION_PLAN.md`, accepted ADRs, and the source architecture document  
 **Low-level design:** `docs/architecture/low-level-design.md` is binding for class/function and concurrency design  
 **Update rule:** Change this file in the same commit as any module, contract, state, dependency, process, or implementation-status change.
@@ -26,7 +26,8 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Health API/configuration | Implemented | `apps/api/main.py`, `forge/settings.py` |
 | Bounded PostgreSQL connectivity | Implemented | `forge/infrastructure/database/connectivity.py`; asyncpg pool/timeouts |
 | CI workflow | Configured; remote run pending | `.github/workflows/ci.yml` |
-| Core DAG/executor | Planned | M1 / Sprint 1 |
+| Core DAG compiler | Implemented | `forge/core/workflow/`; deterministic validated plans |
+| In-memory executor | Planned next | M1 bounded async execution and results |
 | PostgreSQL persistence/API | Planned | M2 / Sprints 2–4 |
 | Distributed workers | Planned | M3 / Sprints 5–7 |
 | Recovery/reliability | Planned | M4 / Sprints 8–11 |
@@ -101,6 +102,14 @@ Implemented Sprint 0 contracts:
 - `DatabaseConnectivity.startup()` lazily creates one asyncpg pool per process adapter; `ping()` acquires from that bounded pool; `close()` releases it during shutdown.
 - `GET /health/live` returns version/milestone; `GET /health/ready` checks PostgreSQL and returns 200 when ready or 503 for connection failure.
 
+Implemented M1 compiler contracts:
+
+- `TaskDefinition` is an immutable key/handler/dependencies value; `WorkflowDefinition` rejects empty workflows and duplicate keys and exposes a read-only task map.
+- `TaskContext.create()` builds an explicit execution input/dependency-output view; `TaskHandler` is an async protocol accepting that context.
+- `WorkflowCompiler.compile()` validates all dependencies before returning a plan and never invokes handlers.
+- `ExecutionPlan` contains deterministic topological order, read-only dependency/dependent indexes, and sorted initial ready keys.
+- `WorkflowValidationError` carries a stable `ErrorCode` for empty/invalid/duplicate/missing/self/cyclic definitions.
+
 | Path | Owns | Must not own |
 |---|---|---|
 | `apps/api/` | HTTP wiring, dependencies, routes | Scheduling/business rules |
@@ -142,9 +151,9 @@ Implemented Sprint 0 contracts:
 - **ExecutionEvent:** append-only lifecycle/audit record.
 - **OutboxEvent:** durable publication intent; consumers deduplicate by event ID.
 
-### M1 handler contract (recommended C-01; ratify in Sprint 1)
+### M1 handler contract (C-01 accepted)
 
-An async handler receives an explicit execution context and dependency outputs and returns a serializable task output. M1 uses in-memory values; durable milestones enforce serialization and size limits. Exact signatures belong in code and public docs once implemented.
+An async `TaskHandler` receives a `TaskContext` containing execution ID, read-only execution input, and read-only outputs from direct dependencies. It returns a task output. M1 uses in-memory values; durable milestones enforce serialization and size limits. The executor will construct dependency outputs from successful parent results only.
 
 ## 7. State machines
 

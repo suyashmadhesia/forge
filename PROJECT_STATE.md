@@ -1,10 +1,10 @@
 # FORGE Project State
 
 **Last updated:** 2026-12-16  
-**Current milestone:** Sprint 0 complete locally; M1 ready to start  
-**Next implementation milestone:** M1 — deterministic in-memory DAG compiler/executor  
-**Implementation status:** Engineering foundation and health/connectivity checks implemented; workflow runtime not started  
-**Resume point:** Begin M1 domain contracts and failing DAG tests
+**Current milestone:** M1 — deterministic in-memory DAG compiler/executor  
+**Next implementation step:** Bounded async in-memory executor and terminal result propagation  
+**Implementation status:** Immutable workflow contracts and deterministic DAG compiler implemented/tested; no executor or durable runtime exists yet  
+**Resume point:** Write executor tests for linear, parallel, join, failure, and concurrency-limit behavior
 
 This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTURE.md` at the start of every session. It records actual progress, not aspirations. Replace stale status as work completes; do not append a long session diary.
 
@@ -26,6 +26,8 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 - Recorded AWS production direction in ADR-0014: initial target of 1,000 new DAGs/second, with millions of active DAGs and 10,000 new DAGs/second as long-term research goals; none is validated.
 - Replaced per-check database connections with bounded asyncpg pooling, acquisition/command timeouts, and shutdown cleanup.
 - Added binding low-level design principles covering cohesion, explicit dependencies, immutable domain types, centralized transitions, error handling, structured concurrency, resource ownership, and M1 component boundaries.
+- Ratified C-01: async handlers receive explicit execution input and direct-dependency outputs through `TaskContext`.
+- Implemented immutable task/workflow definitions, stable validation errors, deterministic Kahn compiler, dependency/dependent indexes, and immutable execution plans.
 
 ## 2. Current repository contents
 
@@ -36,7 +38,7 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 | `BACKEND_IMPLEMENTATION_PLAN.md` | Detailed sprint and milestone plan | Current proposed execution baseline |
 | `PROJECT_STATE.md` | Current progress and next-action handoff | Current |
 
-Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/infrastructure/database/`, `tests/`, and `docs/`. No domain DAG, workflow schema/migrations, scheduler loops, worker execution, or recovery behavior exists yet.
+Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/infrastructure/database/`, `forge/core/`, `tests/`, and `docs/`. No executor, workflow schema/migrations, scheduler loops, worker execution, or recovery behavior exists yet.
 
 ## 3. Active decisions and constraints
 
@@ -54,7 +56,7 @@ Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compos
 - The initial production target is 1,000 new DAGs/second. Millions of active DAGs and 10,000 new DAGs/second are long-term research goals. All require representative AWS benchmarks; current code has no demonstrated DAG execution capacity.
 - Preserve bounded pools/concurrency, backpressure, idempotent protocols, and horizontal process boundaries. Redis/Kafka/brokers, partitioning, and sharding remain evidence/ADR-gated.
 - Redis/brokers, dynamic branching, remote-worker protocols, and untrusted-code sandboxing are not current scope.
-- Recommendations C-01 through C-10 in the implementation plan are not ratified merely by being documented.
+- C-01 is accepted and implemented as `TaskContext`; C-02 through C-10 remain recommendations until ratified at their relevant milestones.
 
 ## 4. Validation and evidence
 
@@ -62,8 +64,8 @@ Passed locally on 2026-12-16:
 
 - `uv sync --frozen` — installed locked dependencies; host Python 3.13.2.
 - `uv run ruff format --check .` and `uv run ruff check .` — passed.
-- `uv run mypy` — passed, 18 source files.
-- `uv run pytest tests/unit -v` — 3 passed after bounded-pool configuration coverage.
+- `uv run mypy` — passed, 29 source files after M1 compiler slice.
+- `uv run pytest tests/unit -v` — 13 passed, including Hypothesis-generated DAG dependency-order invariants.
 - `docker compose config --quiet` and `docker compose build` — passed; image Python 3.12.16, user `10001:10001`.
 - `docker compose --profile test run --rm --build test` — 1 real PostgreSQL integration test passed through pooled asyncpg and SQLAlchemy.
 - `docker compose up -d --build postgres api` plus readiness request — returned `{"status":"ready","database":"up"}`; Docker health became `healthy`.
@@ -72,11 +74,10 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 
 ## 5. Next actions in order
 
-1. Review the Sprint 0 structure and ADR-0013/interview guide; optionally create the initial Git commit and remote to exercise CI.
-2. Start M1 by ratifying C-01 handler context/dependency-output semantics.
-3. Write failing tests for domain contracts, DAG validation, deterministic topological ordering, and async concurrency before implementation.
-4. Implement the smallest deterministic in-memory vertical slice; do not add PostgreSQL workflow persistence yet.
-5. Run M1 unit/property/concurrency tests and update architecture, project state, and interview guide with evidence.
+1. Write failing executor tests for linear order, independent overlap, multi-parent joins, failure blocking, complete terminal results, and configured concurrency.
+2. Implement bounded structured-concurrency execution over `ExecutionPlan`, constructing `TaskContext` from successful direct-parent outputs.
+3. Add a simple workflow example and document M1's no-durability limitation.
+4. Run M1 unit/property/concurrency tests and update architecture, project state, and interview guide with evidence.
 
 ## 6. Open blockers and risks
 

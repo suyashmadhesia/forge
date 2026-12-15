@@ -93,6 +93,18 @@ A published workflow definition should not change while an execution uses it. Th
 
 An abstraction is useful only when it isolates a real boundary or enables meaningful alternative behavior. One interface per class adds indirection without improving correctness. Forge introduces ports at application/infrastructure boundaries where persistence, claiming, clocks, or providers need controlled implementations and deterministic fakes.
 
+### Why Kahn's algorithm for the DAG compiler?
+
+Kahn's algorithm tracks each task's remaining dependency count. Root tasks enter a ready heap; removing a task decrements its dependents, and a task becomes ready only at zero. If fewer than all tasks are emitted, a cycle remains. The heap gives deterministic task-key tie-breaking. Complexity is `O((V + E) log V)` with the heap; a plain queue is `O(V + E)` but does not provide stable key ordering.
+
+### Why compile before executing?
+
+Compilation validates the entire graph before side effects can occur and precomputes dependency/dependent indexes. The executor then consumes an immutable valid plan rather than mixing graph validation with concurrent execution. This makes failures easier to localize and gives us a stable boundary for later persistence.
+
+### Why does TaskContext contain only direct dependency outputs?
+
+A task should declare the data it needs through graph edges. Passing every upstream result would hide data dependencies and make replay/persistence contracts less clear. Direct-parent outputs make data flow explicit; a task needing a transitive result should declare that dependency or receive it through a parent's output.
+
 ## Milestone learning log
 
 Add a short entry after each milestone:

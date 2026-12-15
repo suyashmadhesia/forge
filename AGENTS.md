@@ -19,9 +19,9 @@ Do not reread the source PDFs for routine work when these maintained documents a
 Forge is a Python-first, PostgreSQL-backed durable runtime for versioned DAG workflows and optional AI-agent workloads. It provides dependency-aware scheduling, distributed workers, durable history, leases/fencing, retries, idempotency hooks, recovery, and observability.
 
 - **Delivery order:** Backend first; frontend starts only after the backend handoff gates pass.
-- **Current milestone:** Sprint 0 — engineering foundation.
-- **Next implementation milestone:** M1 — deterministic in-memory DAG compiler/executor.
-- **Current implementation status:** Sprint 0 foundation implemented and locally validated; no DAG/workflow execution runtime exists yet.
+- **Current milestone:** M1 — deterministic in-memory DAG compiler/executor.
+- **Next implementation step:** Bounded async in-memory executor and terminal result propagation.
+- **Current implementation status:** Immutable workflow contracts and deterministic DAG compiler implemented/tested; no executor or durable runtime exists yet.
 - **Capacity:** Approximately 30 hours per week; milestone gates, not dates, determine completion.
 - **Learning goal:** The project owner is building Forge to learn distributed-systems engineering and to showcase it in interviews. Explain structure, decision drivers, alternatives, trade-offs, invariants, and failure modes—not just implementation steps. Keep `docs/learning/INTERVIEW_GUIDE.md` grounded in actual behavior and update it each milestone.
 - **Production direction:** AWS deployment is planned. The initial production capacity target is 1,000 new DAG executions/second; millions of active DAG executions and 10,000 new DAG executions/second are long-term research goals. None is validated. Preserve horizontal process/data boundaries, bounded resource usage, backpressure, and idempotent protocols. Redis/Kafka/brokers, partitioning, and sharding require workload evidence and ADRs. See ADR-0014.
