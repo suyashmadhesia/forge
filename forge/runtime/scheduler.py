@@ -1,11 +1,15 @@
 """Bounded single-node durable scheduler loop."""
 
 import asyncio
+import time
 import uuid
 
 from forge.application.scheduler_service import SchedulerService
 from forge.infrastructure.database.repositories.scheduler import SqlAlchemySchedulerRepository
 from forge.infrastructure.database.session import Database
+from forge.infrastructure.telemetry.logging import bind_correlation
+from forge.infrastructure.telemetry.metrics import TASK_DURATION, TASKS_COMPLETED
+from forge.infrastructure.telemetry.tracing import get_tracer
 
 
 class DurableSchedulerRunner:
@@ -33,15 +37,26 @@ class DurableSchedulerRunner:
             claimed = await SqlAlchemySchedulerRepository(session).claim_next(self._worker_id)
         if claimed is None:
             return False
-        async with asyncio.TaskGroup() as group:
-            execution_task = group.create_task(self._execute_with_timeout(claimed))
-            heartbeat_task = group.create_task(self._renew_while_running(claimed))
-            output, error = await execution_task
-            heartbeat_task.cancel()
-        async with self._database.transaction() as session:
-            await SqlAlchemySchedulerRepository(session).complete(
-                claimed.id, claimed.worker_id, claimed.fencing_token, output, error
-            )
+        bind_correlation(str(claimed.execution_id))
+        tracer = get_tracer()
+        started = time.monotonic()
+        with tracer.start_as_current_span("forge.task.execute") as span:
+            span.set_attribute("forge.execution_id", str(claimed.execution_id))
+            span.set_attribute("forge.task_key", claimed.task_key)
+            span.set_attribute("forge.attempt_id", str(claimed.attempt_id))
+            span.set_attribute("forge.worker_id", str(claimed.worker_id))
+            async with asyncio.TaskGroup() as group:
+                execution_task = group.create_task(self._execute_with_timeout(claimed))
+                heartbeat_task = group.create_task(self._renew_while_running(claimed))
+                output, error = await execution_task
+                heartbeat_task.cancel()
+            async with self._database.transaction() as session:
+                await SqlAlchemySchedulerRepository(session).complete(
+                    claimed.id, claimed.worker_id, claimed.fencing_token, output, error
+                )
+            outcome = "succeeded" if error is None else "failed"
+            TASKS_COMPLETED.labels(outcome=outcome).inc()
+            TASK_DURATION.observe(time.monotonic() - started)
         return True
 
     async def _execute_with_timeout(

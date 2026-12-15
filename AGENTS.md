@@ -20,8 +20,8 @@ Forge is a Python-first, PostgreSQL-backed durable runtime for versioned DAG wor
 
 - **Delivery order:** Backend first; frontend starts only after the backend handoff gates pass.
 - **Current milestone:** M2 — durable execution and PostgreSQL persistence.
-- **Next implementation step:** M6 observability and operational inspection.
-- **Current implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, and M5 OpenAI-through-LangChain adapter/AI controls implemented and locally validated; production failure drills remain release hardening.
+- **Next implementation step:** M7 reproducible performance, contention, scaling, and recovery experiments.
+- **Current implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, M5 OpenAI adapter, and M6 OpenTelemetry/Prometheus/Grafana observability implemented and locally validated; production hardening remains.
 - **Capacity:** Approximately 30 hours per week; milestone gates, not dates, determine completion.
 - **Learning goal:** The project owner is building Forge to learn distributed-systems engineering and to showcase it in interviews. Explain structure, decision drivers, alternatives, trade-offs, invariants, and failure modes—not just implementation steps. Keep `docs/learning/INTERVIEW_GUIDE.md` grounded in actual behavior and update it each milestone.
 - **Production direction:** AWS deployment is planned. The initial production capacity target is 1,000 new DAG executions/second; millions of active DAG executions and 10,000 new DAG executions/second are long-term research goals. None is validated. Preserve horizontal process/data boundaries, bounded resource usage, backpressure, and idempotent protocols. Redis/Kafka/brokers, partitioning, and sharding require workload evidence and ADRs. See ADR-0014.

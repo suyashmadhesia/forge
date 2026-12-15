@@ -2,9 +2,9 @@
 
 **Last updated:** 2026-12-16  
 **Current milestone:** M2 — durable execution and PostgreSQL persistence  
-**Next implementation step:** M6 observability and operational inspection  
-**Implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, and M5 OpenAI-through-LangChain adapter/AI controls implemented and locally validated  
-**Resume point:** Add correlated logs, OpenTelemetry traces, metrics, and execution inspection
+**Next implementation step:** M7 reproducible performance, contention, scaling, and recovery experiments  
+**Implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, M5 OpenAI adapter, and M6 observability implemented and locally validated  
+**Resume point:** Build versioned benchmark harness and baseline PostgreSQL/worker measurements
 
 This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTURE.md` at the start of every session. It records actual progress, not aspirations. Replace stale status as work completes; do not append a long session diary.
 
@@ -43,6 +43,8 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 - Verified expired-lease retry, retry exhaustion, cancellation of non-running work, and stale checkpoint rejection.
 - Completed M4 task timeouts, latest-checkpoint/idempotency context delivery, active-cancellation reconciliation, outbox publication retry, and failure-matrix integration tests.
 - Implemented M5 OpenAI-only provider through `langchain-openai`, async text/structured output, timeout/retry configuration, context budgets, tool permissions, token usage normalization, fake provider tests, and real-call example.
+- Implemented M6 structured JSON logs, request/execution correlation, OpenTelemetry spans, Prometheus metrics, OTLP collector, Grafana dashboard, and operational observability guide.
+- Verified `/metrics`, Prometheus `up{job="forge-api"}=1`, and Grafana health in Docker.
 
 ## 2. Current repository contents
 
@@ -53,7 +55,7 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 | `BACKEND_IMPLEMENTATION_PLAN.md` | Detailed sprint and milestone plan | Current proposed execution baseline |
 | `PROJECT_STATE.md` | Current progress and next-action handoff | Current |
 
-Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/database/`, `forge/core/`, `forge/runtime/`, `forge/recovery/`, `forge/ai/`, `migrations/`, `examples/`, `tests/`, and `docs/`. M4 behavior and OpenAI adapter are locally validated; production/AWS failure drills remain release hardening.
+Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/`, `forge/core/`, `forge/runtime/`, `forge/recovery/`, `forge/ai/`, `deploy/`, `migrations/`, `examples/`, `tests/`, and `docs/`. M4/M5/M6 are locally validated; production/AWS failure drills and retained trace backend remain hardening.
 
 ## 3. Active decisions and constraints
 
@@ -79,7 +81,7 @@ Passed locally on 2026-12-16:
 
 - `uv sync --frozen` — installed locked dependencies; host Python 3.13.2.
 - `uv run ruff format --check .` and `uv run ruff check .` — passed.
-- `uv run mypy` — passed, 81 source files after M5 OpenAI LangChain implementation.
+- `uv run mypy` — passed, 86 source files after M6 observability implementation.
 - `uv run pytest tests/unit -v` — 23 passed, including AI adapter, context budget, tool permission, and fake-provider tests.
 - `docker compose --profile test run --rm --build test` — 19 integration tests passed, adding timeout, active cancellation, outbox retry, and failure-matrix behavior.
 - Real Compose migration/API demo — create returned 201/version 1, publish returned 201/version 2, get returned 200/version 2.
@@ -91,10 +93,10 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 
 ## 5. Next actions in order
 
-1. Add structured logs and correlation IDs across API/scheduler/worker/provider calls.
-2. Add OpenTelemetry traces and bounded-cardinality metrics for execution, leases, database, outbox, and OpenAI usage.
-3. Add operational dashboards/runbooks and execution inspection.
-4. Keep real OpenAI calls opt-in and never log API keys or full sensitive prompts.
+1. Build a versioned benchmark harness capturing workload, environment, configuration, raw results, and percentiles.
+2. Measure PostgreSQL claim contention, worker scaling, queue age, recovery time, and event-loop responsiveness.
+3. Add queue-age/worker-capacity/database-pool metrics and configure a retained production trace backend.
+4. Do not claim the 1,000 DAG/s target without representative AWS evidence.
 
 ## 6. Open blockers and risks
 

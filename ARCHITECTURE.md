@@ -1,8 +1,8 @@
 # FORGE Architecture Map
 
 **Status:** Living implementation index  
-**Current phase:** M5 OpenAI LangChain adapter implemented; M6 observability next  
-**Runtime code:** Durable execution/recovery plus optional OpenAI provider, tools, context budgets, and usage records  
+**Current phase:** M6 observability implemented; M7 research/performance next  
+**Runtime code:** Durable execution/recovery, OpenAI adapter, structured logs, OTLP traces, Prometheus metrics, Grafana dashboard  
 **Canonical requirements:** `BACKEND_IMPLEMENTATION_PLAN.md`, accepted ADRs, and the source architecture document  
 **Low-level design:** `docs/architecture/low-level-design.md` is binding for class/function and concurrency design  
 **Update rule:** Change this file in the same commit as any module, contract, state, dependency, process, or implementation-status change.
@@ -36,7 +36,7 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Distributed workers | Planned | M3 / Sprints 5–7 |
 | Recovery/reliability | Planned | M4 / Sprints 8–11 |
 | AI runtime | Implemented OpenAI-only slice | `forge/ai/`; LangChain OpenAI adapter, tools, context, usage |
-| Observability | Planned | M6 / Sprints 15–16 |
+| Observability | Implemented initial stack | JSON logs, OpenTelemetry/OTLP, Prometheus, Grafana, `/metrics` |
 | Benchmarks | Planned | M7 / Sprints 17–19 |
 | Production hardening | Planned | M8 / Sprints 20–23 |
 | Frontend | Deferred | After backend handoff gates |
@@ -141,6 +141,9 @@ Implemented M1 compiler contracts:
 - `LangChainOpenAIProvider` is the only concrete AI provider, using `langchain-openai`'s async `ChatOpenAI`; `ModelProvider` keeps provider SDKs outside core.
 - `AIService` supports text/structured requests and normalized token usage. `ToolRegistry` enforces schemas/permissions metadata; context budgets reject oversized prompts.
 - `examples/ai_research_agent/main.py` demonstrates a real OpenAI task when `OPENAI_API_KEY` is supplied. No real provider call is made by tests.
+- `apps/api/telemetry.py` instruments FastAPI, propagates `X-Request-ID`, exposes Prometheus `/metrics`, and records bounded route/method/status labels.
+- `forge/infrastructure/telemetry/` contains JSON logging, OpenTelemetry tracing, and bounded runtime metrics. Task spans include execution/task/attempt/worker attributes; Prometheus labels exclude those IDs.
+- Compose `observability` profile starts OTLP Collector, Prometheus, and Grafana with a provisioned Forge dashboard. Local collector uses debug export; retained production trace backend is not configured.
 
 | Path | Owns | Must not own |
 |---|---|---|

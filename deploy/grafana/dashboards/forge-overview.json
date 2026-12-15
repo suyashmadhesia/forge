@@ -1,0 +1,40 @@
+{
+  "title": "Forge Runtime Overview",
+  "uid": "forge-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Task outcomes",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [{"expr": "rate(forge_tasks_completed_total[5m])", "legendFormat": "{{outcome}}"}]
+    },
+    {
+      "id": 2,
+      "title": "Task duration p95",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [{"expr": "histogram_quantile(0.95, rate(forge_task_duration_seconds_bucket[5m]))"}]
+    },
+    {
+      "id": 3,
+      "title": "API request rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [{"expr": "rate(forge_http_requests_total[5m])", "legendFormat": "{{method}} {{route}} {{status}}"}]
+    },
+    {
+      "id": 4,
+      "title": "Recovery and outbox",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {"expr": "rate(forge_recovered_tasks_total[5m])", "legendFormat": "recovery {{outcome}}"},
+        {"expr": "rate(forge_outbox_published_total[5m])", "legendFormat": "outbox {{outcome}}"}
+      ]
+    }
+  ]
+}

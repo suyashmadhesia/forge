@@ -189,6 +189,18 @@ Model calls are task workloads, not dependency/ownership primitives. Keeping Lan
 
 OpenAI async text/structured output, timeout/retry configuration, prompt character budgets, tool permission metadata, and normalized token usage. Real API calls are opt-in with `OPENAI_API_KEY`; tests use fakes and do not claim provider availability, cost accuracy, streaming, or production AI safety certification.
 
+### Why OpenTelemetry, Prometheus, and Grafana together?
+
+They solve different problems. OpenTelemetry standardizes traces and context propagation, Prometheus stores/queries numeric metrics, and Grafana visualizes those metrics. Structured logs provide event detail. The OTLP collector decouples Forge from a specific trace backend, so local debug export can later become Tempo, Jaeger, or an AWS-supported backend without changing domain code.
+
+### Why not use execution IDs as Prometheus labels?
+
+Each execution creates a new label value, causing unbounded time-series growth and memory/storage pressure. Execution/task/attempt IDs belong in logs and traces for correlation. Prometheus labels stay bounded to values such as outcome, route, method, and provider.
+
+### Does observability make execution correct?
+
+No. Telemetry explains behavior but must not become a correctness dependency. Claims, leases, fencing, transactions, and recovery must work if the collector or dashboard is unavailable. Metrics/traces are evidence around those guarantees, not replacements for them.
+
 ## Milestone learning log
 
 Add a short entry after each milestone:

@@ -13,9 +13,12 @@ from apps.api.routes.cancellation import router as cancellation_router
 from apps.api.routes.executions import router as execution_router
 from apps.api.routes.workers import router as worker_router
 from apps.api.routes.workflows import router as workflow_router
+from apps.api.telemetry import instrument_app
 from forge import __version__
 from forge.infrastructure.database.connectivity import DatabaseConnectivity, PoolSettings
 from forge.infrastructure.database.session import Database
+from forge.infrastructure.telemetry.logging import configure_logging
+from forge.infrastructure.telemetry.tracing import configure_tracing
 from forge.settings import get_settings
 
 
@@ -33,6 +36,8 @@ class ReadinessResponse(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    configure_logging(settings.log_level)
+    configure_tracing("forge-api", settings.otel_exporter_otlp_endpoint)
     app.state.database = DatabaseConnectivity(
         settings.database_url,
         PoolSettings(
@@ -63,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(execution_router)
     app.include_router(worker_router)
     app.include_router(cancellation_router)
+    instrument_app(app)
     register_error_handlers(app)
 
     @app.get("/health/live", tags=["operations"])

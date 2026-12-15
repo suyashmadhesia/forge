@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     openai_timeout_seconds: float = Field(default=30, gt=0, le=120)
     openai_max_retries: int = Field(default=2, ge=0, le=10)
     openai_max_context_characters: int = Field(default=100_000, ge=1, le=1_000_000)
+    otel_exporter_otlp_endpoint: str | None = None
 
 
 @lru_cache
