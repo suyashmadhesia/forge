@@ -1,8 +1,8 @@
 # FORGE Architecture Map
 
 **Status:** Living implementation index  
-**Current phase:** M1 compiler slice complete; executor next  
-**Runtime code:** Immutable definitions, deterministic compiler, health/connectivity; no task executor yet  
+**Current phase:** M2 durable workflow registry complete; execution persistence next  
+**Runtime code:** M1 in-memory runtime, immutable PostgreSQL workflow registry/API; no durable executions  
 **Canonical requirements:** `BACKEND_IMPLEMENTATION_PLAN.md`, accepted ADRs, and the source architecture document  
 **Low-level design:** `docs/architecture/low-level-design.md` is binding for class/function and concurrency design  
 **Update rule:** Change this file in the same commit as any module, contract, state, dependency, process, or implementation-status change.
@@ -27,8 +27,9 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Bounded PostgreSQL connectivity | Implemented | `forge/infrastructure/database/connectivity.py`; asyncpg pool/timeouts |
 | CI workflow | Configured; remote run pending | `.github/workflows/ci.yml` |
 | Core DAG compiler | Implemented | `forge/core/workflow/`; deterministic validated plans |
-| In-memory executor | Planned next | M1 bounded async execution and results |
-| PostgreSQL persistence/API | Planned | M2 / Sprints 2–4 |
+| In-memory executor | Implemented | `forge/core/execution/`; bounded async execution and terminal results |
+| Workflow registry persistence/API | Implemented | SQLAlchemy/Alembic immutable versions and workspace-scoped routes |
+| Durable execution persistence | Planned next | Executions, task executions, events, idempotency |
 | Distributed workers | Planned | M3 / Sprints 5–7 |
 | Recovery/reliability | Planned | M4 / Sprints 8–11 |
 | AI runtime | Planned | M5 / Sprints 12–14 |
@@ -109,6 +110,13 @@ Implemented M1 compiler contracts:
 - `WorkflowCompiler.compile()` validates all dependencies before returning a plan and never invokes handlers.
 - `ExecutionPlan` contains deterministic topological order, read-only dependency/dependent indexes, and sorted initial ready keys.
 - `WorkflowValidationError` carries a stable `ErrorCode` for empty/invalid/duplicate/missing/self/cyclic definitions.
+- `InMemoryExecutor.execute()` runs a valid plan with a single scheduler loop and bounded `TaskGroup`; only the scheduler mutates readiness/results.
+- `TaskResult` records `SUCCEEDED`, `FAILED`, or `BLOCKED`; `ExecutionResult` contains every task in topological order and overall `COMPLETED`/`FAILED` status.
+- Successful parent outputs are passed to direct children through `TaskContext`; failed tasks block descendants while independent branches settle.
+- `WorkflowService` validates serializable DAG definitions and owns registry use cases; `SqlAlchemyWorkflowRepository` implements workspace-scoped persistence.
+- `Database` owns a bounded SQLAlchemy async engine/session factory and explicit transaction context managers.
+- `POST /api/v1/workflows`, `POST /api/v1/workflows/{id}/versions`, and `GET /api/v1/workflows/{id}` use the development `X-Workspace-ID` context. This is not production authentication.
+- Alembic migration `20261216_0001` creates registry tables and update/delete triggers enforcing immutable published versions/tasks. `forge-migrate` runs migrations before API startup in Compose.
 
 | Path | Owns | Must not own |
 |---|---|---|

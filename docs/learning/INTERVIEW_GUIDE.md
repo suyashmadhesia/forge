@@ -105,6 +105,38 @@ Compilation validates the entire graph before side effects can occur and precomp
 
 A task should declare the data it needs through graph edges. Passing every upstream result would hide data dependencies and make replay/persistence contracts less clear. Direct-parent outputs make data flow explicit; a task needing a transitive result should declare that dependency or receive it through a parent's output.
 
+### Why does the executor use one scheduler loop if tasks run concurrently?
+
+Concurrency and state ownership are different concerns. Handler coroutines run concurrently inside a bounded `TaskGroup`, but only the scheduler loop updates remaining-parent counts, readiness, and results. This prevents two workers from claiming the same in-memory task or racing while unlocking a join. Distributed workers later require database-backed atomic claims instead of this process-local guarantee.
+
+### How does a join know all parents completed?
+
+The compiler gives each task a dependency count. The scheduler decrements a child's count only after a parent returns `SUCCEEDED`. The child enters the ready queue exactly when the count reaches zero. Its `TaskContext` then contains outputs from all direct parents.
+
+### What happens when one branch fails?
+
+The failed task gets a `FAILED` result. The scheduler traverses its descendants and marks them `BLOCKED`, so they never invoke handlers. Independent ready/running branches continue to completion. The overall execution is `FAILED` unless every task succeeds. M1 has no retry, cancellation, durability, or recovery.
+
+### Why use TaskGroup instead of create_task everywhere?
+
+`TaskGroup` provides structured lifetime management: the executor does not finish until all spawned handler coroutines finish, and unexpected infrastructure exceptions propagate with cleanup. The scheduler separately caps active handlers with `max_concurrency` to bound resource use.
+
+### Why store both a JSON definition and normalized workflow task rows?
+
+The JSON document is the canonical immutable version used for hashing and reproducibility. Task rows provide stable relational identities for future task executions and foreign keys. Dependencies remain JSON initially to avoid premature normalization; query evidence can justify a later dependency table through migration and ADR.
+
+### How does concurrent version publication avoid duplicate version numbers?
+
+The repository locks the parent workflow row with `SELECT ... FOR UPDATE`, then reads the maximum version and inserts the next one in the same transaction. Concurrent publishers for that workflow serialize on the parent lock. The unique `(workflow_id, version)` constraint is the final database guard.
+
+### Why enforce immutability with database triggers as well as application design?
+
+Application code can contain mistakes or bypass the intended service. PostgreSQL update/delete triggers make published version/task mutation fail at the authoritative boundary. This protects historical executions regardless of which application path attempted the write.
+
+### What is the difference between canonical JSON and a normal JSON dump?
+
+Canonical serialization uses stable key ordering and compact separators so semantically identical definitions produce identical bytes and SHA-256 hashes. Task list order remains meaningful input and is not silently sorted; deterministic topological order belongs to the compiled plan.
+
 ## Milestone learning log
 
 Add a short entry after each milestone:

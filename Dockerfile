@@ -16,6 +16,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY apps ./apps
 COPY forge ./forge
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
@@ -49,5 +51,7 @@ COPY --from=test-builder /opt/venv /opt/venv
 COPY --from=test-builder /app/pyproject.toml /app/pyproject.toml
 COPY --from=test-builder /app/apps /app/apps
 COPY --from=test-builder /app/forge /app/forge
+COPY --from=test-builder /app/migrations /app/migrations
+COPY --from=test-builder /app/alembic.ini /app/alembic.ini
 COPY --from=test-builder /app/tests /app/tests
 CMD ["pytest", "-v"]

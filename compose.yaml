@@ -48,6 +48,14 @@ services:
       timeout: 2s
       retries: 30
 
+  migrate:
+    <<: *forge-image
+    command: ["forge-migrate"]
+    environment: *forge-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     <<: *forge-image
     command: ["forge-api"]
@@ -55,8 +63,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     init: true
 
   test:
@@ -66,8 +74,9 @@ services:
       dockerfile: Dockerfile
       target: test
     profiles: ["test"]
-    command: ["pytest", "tests/integration/test_postgres.py", "-v"]
+    command: ["pytest", "tests/integration", "-v"]
     environment:
+      FORGE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres-test:5432/forge_test
       FORGE_TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres-test:5432/forge_test
     depends_on:
       postgres-test:

@@ -1,10 +1,10 @@
 # FORGE Project State
 
 **Last updated:** 2026-12-16  
-**Current milestone:** M1 — deterministic in-memory DAG compiler/executor  
-**Next implementation step:** Bounded async in-memory executor and terminal result propagation  
-**Implementation status:** Immutable workflow contracts and deterministic DAG compiler implemented/tested; no executor or durable runtime exists yet  
-**Resume point:** Write executor tests for linear, parallel, join, failure, and concurrency-limit behavior
+**Current milestone:** M2 — durable execution and PostgreSQL persistence  
+**Next implementation step:** Durable execution/task-execution creation, events, and idempotent execution API  
+**Implementation status:** M1 in-memory runtime and M2 immutable workflow registry implemented/tested; executions are not yet durable or scheduled  
+**Resume point:** Add execution schema/migration and transactional execution creation tests
 
 This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTURE.md` at the start of every session. It records actual progress, not aspirations. Replace stale status as work completes; do not append a long session diary.
 
@@ -28,6 +28,10 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 - Added binding low-level design principles covering cohesion, explicit dependencies, immutable domain types, centralized transitions, error handling, structured concurrency, resource ownership, and M1 component boundaries.
 - Ratified C-01: async handlers receive explicit execution input and direct-dependency outputs through `TaskContext`.
 - Implemented immutable task/workflow definitions, stable validation errors, deterministic Kahn compiler, dependency/dependent indexes, and immutable execution plans.
+- Implemented bounded structured-concurrency executor with single-scheduler state ownership, direct-parent output propagation, failure blocking, independent-branch completion, and complete terminal results.
+- Added `examples/simple_workflow/main.py` demonstrating a general DAG with fan-out and join.
+- Implemented M2 workflow registry: SQLAlchemy models, bounded sessions/transactions, Alembic migration, canonical SHA-256 definitions, immutable version triggers, workspace-scoped repository, and workflow/version HTTP endpoints.
+- Verified concurrent version publication, cross-workspace non-disclosure, database immutability, and real HTTP create/get flows.
 
 ## 2. Current repository contents
 
@@ -38,7 +42,7 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 | `BACKEND_IMPLEMENTATION_PLAN.md` | Detailed sprint and milestone plan | Current proposed execution baseline |
 | `PROJECT_STATE.md` | Current progress and next-action handoff | Current |
 
-Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/infrastructure/database/`, `forge/core/`, `tests/`, and `docs/`. No executor, workflow schema/migrations, scheduler loops, worker execution, or recovery behavior exists yet.
+Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/database/`, `forge/core/`, `migrations/`, `examples/`, `tests/`, and `docs/`. No durable executions, scheduler loops, distributed worker execution, or recovery behavior exists yet.
 
 ## 3. Active decisions and constraints
 
@@ -64,8 +68,10 @@ Passed locally on 2026-12-16:
 
 - `uv sync --frozen` — installed locked dependencies; host Python 3.13.2.
 - `uv run ruff format --check .` and `uv run ruff check .` — passed.
-- `uv run mypy` — passed, 29 source files after M1 compiler slice.
-- `uv run pytest tests/unit -v` — 13 passed, including Hypothesis-generated DAG dependency-order invariants.
+- `uv run mypy` — passed, 45 source files after M2 registry/API slice.
+- `uv run pytest tests/unit -v` — 19 passed, including Hypothesis DAG invariants and event-based executor concurrency tests.
+- `docker compose --profile test run --rm --build test` — 6 integration tests passed: driver connectivity, HTTP registry, immutable versions, workspace isolation, concurrent publication, and trigger enforcement.
+- Real Compose migration/API demo — create returned 201/version 1, publish returned 201/version 2, get returned 200/version 2.
 - `docker compose config --quiet` and `docker compose build` — passed; image Python 3.12.16, user `10001:10001`.
 - `docker compose --profile test run --rm --build test` — 1 real PostgreSQL integration test passed through pooled asyncpg and SQLAlchemy.
 - `docker compose up -d --build postgres api` plus readiness request — returned `{"status":"ready","database":"up"}`; Docker health became `healthy`.
@@ -74,17 +80,18 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 
 ## 5. Next actions in order
 
-1. Write failing executor tests for linear order, independent overlap, multi-parent joins, failure blocking, complete terminal results, and configured concurrency.
-2. Implement bounded structured-concurrency execution over `ExecutionPlan`, constructing `TaskContext` from successful direct-parent outputs.
-3. Add a simple workflow example and document M1's no-durability limitation.
-4. Run M1 unit/property/concurrency tests and update architecture, project state, and interview guide with evidence.
+1. Add execution, task-execution, and execution-event models/migration with idempotency constraints.
+2. Implement transactional execution creation and initial task readiness from an immutable workflow version.
+3. Add start/get execution, list tasks/events APIs and real-PostgreSQL restart/idempotency tests.
+4. Ratify C-02/C-05/C-06/C-07/C-09 as their behavior is implemented.
 
 ## 6. Open blockers and risks
 
 - No immediate implementation blocker.
 - Remote CI evidence requires a GitHub remote and workflow run; local equivalents passed.
 - API readiness maps connection `OSError` and acquisition/command `TimeoutError` to 503; broader database failure mapping will be expanded with M2.
-- AWS capacity targets are unbenchmarked. Pool defaults are safety bounds, not production sizing; M2 must define SQLAlchemy pool policy and total replica/RDS Proxy connection budgets.
+- AWS capacity targets are unbenchmarked. Pool defaults are safety bounds, not production sizing; total replica/RDS Proxy budgets remain open.
+- `X-Workspace-ID` is an explicit development-only caller context, not authentication or membership authorization. Public exposure remains blocked until M8 security gates.
 - The 25–30 week schedule is an estimate; correctness gates take priority over dates.
 
 ## 7. New-session prompt

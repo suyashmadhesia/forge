@@ -1,11 +1,11 @@
-"""Migration command placeholder; the initial schema arrives in M2."""
+"""Run committed Alembic migrations as a one-shot process command."""
+
+from alembic import command
+from alembic.config import Config
 
 
 def run() -> None:
-    raise SystemExit(
-        "forge-migrate has no migrations to apply in Sprint 0. "
-        "Alembic schema management begins in M2."
-    )
+    command.upgrade(Config("alembic.ini"), "head")
 
 
 if __name__ == "__main__":

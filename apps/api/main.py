@@ -8,8 +8,11 @@ from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from apps.api.errors import register_error_handlers
+from apps.api.routes.workflows import router as workflow_router
 from forge import __version__
 from forge.infrastructure.database.connectivity import DatabaseConnectivity, PoolSettings
+from forge.infrastructure.database.session import Database
 from forge.settings import get_settings
 
 
@@ -36,19 +39,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             command_timeout_seconds=settings.database_command_timeout_seconds,
         ),
     )
+    app.state.registry_database = Database(settings)
     try:
         yield
     finally:
         await app.state.database.close()
+        await app.state.registry_database.close()
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Forge API",
         version=__version__,
-        description="Sprint 0 health surface; workflow APIs are not implemented yet.",
+        description=(
+            "M2 workflow registry and health surface; execution APIs are not implemented yet."
+        ),
         lifespan=lifespan,
     )
+    app.include_router(workflow_router)
+    register_error_handlers(app)
 
     @app.get("/health/live", tags=["operations"])
     async def liveness() -> HealthResponse:
