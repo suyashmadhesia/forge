@@ -2,9 +2,9 @@
 
 **Last updated:** 2026-12-16  
 **Current milestone:** M2 — durable execution and PostgreSQL persistence  
-**Next implementation step:** Durable execution/task-execution creation, events, and idempotent execution API  
-**Implementation status:** M1 in-memory runtime and M2 immutable workflow registry implemented/tested; executions are not yet durable or scheduled  
-**Resume point:** Add execution schema/migration and transactional execution creation tests
+**Next implementation step:** M6 observability and operational inspection  
+**Implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, and M5 OpenAI-through-LangChain adapter/AI controls implemented and locally validated  
+**Resume point:** Add correlated logs, OpenTelemetry traces, metrics, and execution inspection
 
 This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTURE.md` at the start of every session. It records actual progress, not aspirations. Replace stale status as work completes; do not append a long session diary.
 
@@ -32,6 +32,17 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 - Added `examples/simple_workflow/main.py` demonstrating a general DAG with fan-out and join.
 - Implemented M2 workflow registry: SQLAlchemy models, bounded sessions/transactions, Alembic migration, canonical SHA-256 definitions, immutable version triggers, workspace-scoped repository, and workflow/version HTTP endpoints.
 - Verified concurrent version publication, cross-workspace non-disclosure, database immutability, and real HTTP create/get flows.
+- Recorded the final backend deliverable: a complete verified system guide before frontend handoff.
+- Implemented durable executions/task executions/append-only events, transactional initial readiness, workspace-scoped idempotent start, and execution/task/event inspection APIs.
+- Centralized integration migration/cleanup fixtures to make real-PostgreSQL tests order-independent.
+- Implemented durable single-node scheduler with bounded async claims, separate claim/result transactions, execution-row serialization, join propagation, failure blocking, leaf outputs, and terminal reconciliation.
+- Verified successful fan-out/join completion and failed-parent blocking with independent-branch success.
+- Implemented M3 worker registration/heartbeat/drain, atomic claim + attempt creation, lease assignment/renewal, fencing-token guarded completion, and append-only attempt history.
+- Verified concurrent workers produce one current owner/attempt and stale workers cannot commit or renew after reclaim.
+- Implemented M4 lease reaper, interrupted attempts, bounded retry/backoff, due reclaim with new fencing tokens, active lease renewal, cooperative cancellation, guarded checkpoints, and transactional outbox records.
+- Verified expired-lease retry, retry exhaustion, cancellation of non-running work, and stale checkpoint rejection.
+- Completed M4 task timeouts, latest-checkpoint/idempotency context delivery, active-cancellation reconciliation, outbox publication retry, and failure-matrix integration tests.
+- Implemented M5 OpenAI-only provider through `langchain-openai`, async text/structured output, timeout/retry configuration, context budgets, tool permissions, token usage normalization, fake provider tests, and real-call example.
 
 ## 2. Current repository contents
 
@@ -42,7 +53,7 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 | `BACKEND_IMPLEMENTATION_PLAN.md` | Detailed sprint and milestone plan | Current proposed execution baseline |
 | `PROJECT_STATE.md` | Current progress and next-action handoff | Current |
 
-Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/database/`, `forge/core/`, `migrations/`, `examples/`, `tests/`, and `docs/`. No durable executions, scheduler loops, distributed worker execution, or recovery behavior exists yet.
+Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/database/`, `forge/core/`, `forge/runtime/`, `forge/recovery/`, `forge/ai/`, `migrations/`, `examples/`, `tests/`, and `docs/`. M4 behavior and OpenAI adapter are locally validated; production/AWS failure drills remain release hardening.
 
 ## 3. Active decisions and constraints
 
@@ -60,7 +71,7 @@ Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compos
 - The initial production target is 1,000 new DAGs/second. Millions of active DAGs and 10,000 new DAGs/second are long-term research goals. All require representative AWS benchmarks; current code has no demonstrated DAG execution capacity.
 - Preserve bounded pools/concurrency, backpressure, idempotent protocols, and horizontal process boundaries. Redis/Kafka/brokers, partitioning, and sharding remain evidence/ADR-gated.
 - Redis/brokers, dynamic branching, remote-worker protocols, and untrusted-code sandboxing are not current scope.
-- C-01 is accepted and implemented as `TaskContext`; C-02 through C-10 remain recommendations until ratified at their relevant milestones.
+- C-01 is accepted and implemented as `TaskContext`; C-02/C-03/C-07 are accepted in the M2 durable runner. C-04–C-06 and C-08–C-10 remain for their relevant milestones.
 
 ## 4. Validation and evidence
 
@@ -68,9 +79,9 @@ Passed locally on 2026-12-16:
 
 - `uv sync --frozen` — installed locked dependencies; host Python 3.13.2.
 - `uv run ruff format --check .` and `uv run ruff check .` — passed.
-- `uv run mypy` — passed, 45 source files after M2 registry/API slice.
-- `uv run pytest tests/unit -v` — 19 passed, including Hypothesis DAG invariants and event-based executor concurrency tests.
-- `docker compose --profile test run --rm --build test` — 6 integration tests passed: driver connectivity, HTTP registry, immutable versions, workspace isolation, concurrent publication, and trigger enforcement.
+- `uv run mypy` — passed, 81 source files after M5 OpenAI LangChain implementation.
+- `uv run pytest tests/unit -v` — 23 passed, including AI adapter, context budget, tool permission, and fake-provider tests.
+- `docker compose --profile test run --rm --build test` — 19 integration tests passed, adding timeout, active cancellation, outbox retry, and failure-matrix behavior.
 - Real Compose migration/API demo — create returned 201/version 1, publish returned 201/version 2, get returned 200/version 2.
 - `docker compose config --quiet` and `docker compose build` — passed; image Python 3.12.16, user `10001:10001`.
 - `docker compose --profile test run --rm --build test` — 1 real PostgreSQL integration test passed through pooled asyncpg and SQLAlchemy.
@@ -80,10 +91,10 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 
 ## 5. Next actions in order
 
-1. Add execution, task-execution, and execution-event models/migration with idempotency constraints.
-2. Implement transactional execution creation and initial task readiness from an immutable workflow version.
-3. Add start/get execution, list tasks/events APIs and real-PostgreSQL restart/idempotency tests.
-4. Ratify C-02/C-05/C-06/C-07/C-09 as their behavior is implemented.
+1. Add structured logs and correlation IDs across API/scheduler/worker/provider calls.
+2. Add OpenTelemetry traces and bounded-cardinality metrics for execution, leases, database, outbox, and OpenAI usage.
+3. Add operational dashboards/runbooks and execution inspection.
+4. Keep real OpenAI calls opt-in and never log API keys or full sensitive prompts.
 
 ## 6. Open blockers and risks
 
@@ -92,6 +103,8 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 - API readiness maps connection `OSError` and acquisition/command `TimeoutError` to 503; broader database failure mapping will be expanded with M2.
 - AWS capacity targets are unbenchmarked. Pool defaults are safety bounds, not production sizing; total replica/RDS Proxy budgets remain open.
 - `X-Workspace-ID` is an explicit development-only caller context, not authentication or membership authorization. Public exposure remains blocked until M8 security gates.
+- M4 is implemented and locally validated. Workflow-level deadlines, real AWS process-kill/network-partition drills, and production recovery certification remain later hardening.
+- Cancellation is cooperative and does not forcibly stop arbitrary external side effects. Outbox publication is implemented in-process; external broker adapters remain future work.
 - The 25–30 week schedule is an estimate; correctness gates take priority over dates.
 
 ## 7. New-session prompt

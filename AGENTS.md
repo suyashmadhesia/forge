@@ -20,11 +20,12 @@ Forge is a Python-first, PostgreSQL-backed durable runtime for versioned DAG wor
 
 - **Delivery order:** Backend first; frontend starts only after the backend handoff gates pass.
 - **Current milestone:** M2 — durable execution and PostgreSQL persistence.
-- **Next implementation step:** Durable execution/task-execution creation, events, and idempotent execution API.
-- **Current implementation status:** M1 in-memory runtime and M2 immutable workflow registry implemented/tested; executions are not yet durable or scheduled.
+- **Next implementation step:** M6 observability and operational inspection.
+- **Current implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, and M5 OpenAI-through-LangChain adapter/AI controls implemented and locally validated; production failure drills remain release hardening.
 - **Capacity:** Approximately 30 hours per week; milestone gates, not dates, determine completion.
 - **Learning goal:** The project owner is building Forge to learn distributed-systems engineering and to showcase it in interviews. Explain structure, decision drivers, alternatives, trade-offs, invariants, and failure modes—not just implementation steps. Keep `docs/learning/INTERVIEW_GUIDE.md` grounded in actual behavior and update it each milestone.
 - **Production direction:** AWS deployment is planned. The initial production capacity target is 1,000 new DAG executions/second; millions of active DAG executions and 10,000 new DAG executions/second are long-term research goals. None is validated. Preserve horizontal process/data boundaries, bounded resource usage, backpressure, and idempotent protocols. Redis/Kafka/brokers, partitioning, and sharding require workload evidence and ADRs. See ADR-0014.
+- **Final backend documentation gate:** Before frontend handoff, create a complete verified system guide explaining architecture, modules/classes, execution and failure flows, APIs, data/transactions, deployment, scaling, operations, and interview rationale. Do not mark the backend complete without it.
 
 Update this section whenever the active milestone or implementation status changes.
 

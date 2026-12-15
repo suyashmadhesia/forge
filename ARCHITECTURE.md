@@ -1,8 +1,8 @@
 # FORGE Architecture Map
 
 **Status:** Living implementation index  
-**Current phase:** M2 durable workflow registry complete; execution persistence next  
-**Runtime code:** M1 in-memory runtime, immutable PostgreSQL workflow registry/API; no durable executions  
+**Current phase:** M5 OpenAI LangChain adapter implemented; M6 observability next  
+**Runtime code:** Durable execution/recovery plus optional OpenAI provider, tools, context budgets, and usage records  
 **Canonical requirements:** `BACKEND_IMPLEMENTATION_PLAN.md`, accepted ADRs, and the source architecture document  
 **Low-level design:** `docs/architecture/low-level-design.md` is binding for class/function and concurrency design  
 **Update rule:** Change this file in the same commit as any module, contract, state, dependency, process, or implementation-status change.
@@ -29,10 +29,13 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Core DAG compiler | Implemented | `forge/core/workflow/`; deterministic validated plans |
 | In-memory executor | Implemented | `forge/core/execution/`; bounded async execution and terminal results |
 | Workflow registry persistence/API | Implemented | SQLAlchemy/Alembic immutable versions and workspace-scoped routes |
-| Durable execution persistence | Planned next | Executions, task executions, events, idempotency |
+| Durable execution creation/inspection | Implemented | Executions, task executions, events, idempotency, APIs |
+| Durable scheduling/result propagation | Implemented | Single-node runner, guarded result commits, reconciliation |
+| Distributed worker ownership | Implemented | Worker lifecycle, atomic claims/attempts, leases/fencing |
+| Recovery/reliability | Implemented locally | Reaper, retries, heartbeat renewal, task timeouts, cancellation, checkpoints, outbox publication |
 | Distributed workers | Planned | M3 / Sprints 5–7 |
 | Recovery/reliability | Planned | M4 / Sprints 8–11 |
-| AI runtime | Planned | M5 / Sprints 12–14 |
+| AI runtime | Implemented OpenAI-only slice | `forge/ai/`; LangChain OpenAI adapter, tools, context, usage |
 | Observability | Planned | M6 / Sprints 15–16 |
 | Benchmarks | Planned | M7 / Sprints 17–19 |
 | Production hardening | Planned | M8 / Sprints 20–23 |
@@ -117,6 +120,27 @@ Implemented M1 compiler contracts:
 - `Database` owns a bounded SQLAlchemy async engine/session factory and explicit transaction context managers.
 - `POST /api/v1/workflows`, `POST /api/v1/workflows/{id}/versions`, and `GET /api/v1/workflows/{id}` use the development `X-Workspace-ID` context. This is not production authentication.
 - Alembic migration `20261216_0001` creates registry tables and update/delete triggers enforcing immutable published versions/tasks. `forge-migrate` runs migrations before API startup in Compose.
+- `ExecutionService` and `SqlAlchemyExecutionRepository` atomically create an execution pinned to an immutable version, all task rows, and `EXECUTION_CREATED` event.
+- Root tasks start `READY`; tasks with dependencies start `BLOCKED`. No scheduler currently promotes or claims them.
+- Execution idempotency is scoped by workspace/key; same workflow version/input returns the existing execution and different content returns `IDEMPOTENCY_CONFLICT`.
+- `POST /api/v1/executions`, `GET /api/v1/executions/{id}`, `/tasks`, and `/events` provide durable creation/inspection. Migration `20261216_0002` enforces state constraints and append-only events.
+- `DurableSchedulerRunner` bounds concurrent development claims; claim and result commit are separate transactions.
+- `SqlAlchemySchedulerRepository` atomically starts eligible tasks and commits result/event/dependency changes. Completion locks the execution row, unlocks joins only when all parents succeed, blocks failed descendants, and reconciles terminal execution state.
+- Initial execution output is a map of successful leaf-task outputs (C-07).
+- `WorkerService` supports register/heartbeat/drain through `/api/v1/workers/*`; worker IDs are stable UUIDs and draining workers cannot claim.
+- M3 claim transaction validates active worker, locks one eligible task, assigns owner/expiry, increments attempt/fencing counters, inserts `task_attempts`, records start event, and commits before handler execution.
+- Result commit requires matching worker ID, fencing token, `RUNNING`, unexpired lease, and current running attempt. It completes the attempt, clears lease, and performs M2 propagation/reconciliation.
+- `renew_lease()` accepts only current owner/token/state with an unexpired lease; the runner renews during long handlers.
+- `RecoveryService` locks/re-reads expired tasks, interrupts attempts, schedules bounded `RETRY_WAIT` or exhausts to `FAILED`, and records event/outbox intent atomically.
+- `CancellationService` records `CANCELLING` and cancels non-running tasks without deleting history; active handlers are cooperative and not forcibly terminated.
+- `CheckpointManager` writes serializable checkpoints only for current worker/token ownership. `outbox_events` is durable but has no external publisher yet.
+- Task timeouts use `asyncio.timeout` and produce `TIMED_OUT` task/attempt/execution states. Claims include latest checkpoint and stable idempotency key.
+- Cancellation immediately finalizes when no attempt runs; otherwise guarded attempt completion reconciles `CANCELLING` to `CANCELLED`. Inactive executions cannot be claimed.
+- `SqlAlchemyOutboxRepository.publish_next()` retries failed publication and marks success only after publisher return; `IdempotentConsumer` deduplicates event IDs.
+- Workflow-level deadlines and real AWS process-kill/network-partition drills remain later hardening, not current claims.
+- `LangChainOpenAIProvider` is the only concrete AI provider, using `langchain-openai`'s async `ChatOpenAI`; `ModelProvider` keeps provider SDKs outside core.
+- `AIService` supports text/structured requests and normalized token usage. `ToolRegistry` enforces schemas/permissions metadata; context budgets reject oversized prompts.
+- `examples/ai_research_agent/main.py` demonstrates a real OpenAI task when `OPENAI_API_KEY` is supplied. No real provider call is made by tests.
 
 | Path | Owns | Must not own |
 |---|---|---|

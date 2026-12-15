@@ -137,6 +137,58 @@ Application code can contain mistakes or bypass the intended service. PostgreSQL
 
 Canonical serialization uses stable key ordering and compact separators so semantically identical definitions produce identical bytes and SHA-256 hashes. Task list order remains meaningful input and is not silently sorted; deterministic topological order belongs to the compiled plan.
 
+### What does idempotent execution creation mean here?
+
+A workspace-scoped idempotency key identifies one logical start request. Repeating the same key with the same workflow version and input returns the existing execution instead of creating a duplicate. Reusing that key with different content returns `409 IDEMPOTENCY_CONFLICT`. A partial unique PostgreSQL index enforces uniqueness; application checks provide the friendly comparison/error.
+
+### Why create all task rows before scheduling starts?
+
+The execution and every intended task become durable in one transaction. If creation fails midway, nothing partially commits. Root tasks start `READY` and dependents `BLOCKED`, so a scheduler can later work from authoritative state rather than reconstructing intent from the API request.
+
+### Does durable execution creation mean the workflow is running?
+
+No. It means the intended execution is safely recorded and inspectable. A scheduler must still promote/claim tasks, workers must execute handlers, and guarded result transactions must propagate success/failure. Those are separate milestones and failure boundaries.
+
+### Why are claim and result commit separate transactions?
+
+The handler may perform slow I/O or external side effects. Holding a database transaction and row lock for its entire duration would exhaust connections and block recovery/other work. The claim commits before handler start; the result later commits in a new guarded transaction. M3 adds worker ownership/fencing to make that gap safe across distributed workers.
+
+### Why lock the execution row during result propagation?
+
+Parallel parents can finish concurrently. Locking the execution row serializes their dependency/reconciliation changes so both updates see a consistent task-state set. This is a simple M2 correctness choice; benchmarks can later justify a less coarse propagation design if contention appears.
+
+### Why is the M2 scheduler still not a distributed worker system?
+
+It uses PostgreSQL eligibility and row locks, but has no registered worker identity, attempt table, lease expiry, fencing token validation, heartbeat, or recovery manager. A crashed runner can leave a task `RUNNING`. M3/M4 add those protocols rather than pretending the development runner is production recovery.
+
+### What is the difference between an attempt count and a fencing token?
+
+Attempt count records how many committed claims created attempt history. Fencing token is the ownership generation checked during renewal/result commit. They often increment together, but they answer different questions: history versus current ownership authority.
+
+### Why must claim and attempt creation be atomic?
+
+If a task becomes `RUNNING` without an attempt, history cannot explain who owns it or which token may commit. If an attempt exists without the task ownership update, a worker might execute without current authority. One transaction ensures both exist or neither does.
+
+### Why does a stale worker fail even if its handler succeeded?
+
+A paused/partitioned worker may finish after another worker reclaimed the task. Its old worker ID/token no longer represents current ownership, so accepting its result could overwrite a newer attempt. Forge rejects the commit; external side effects still require independent idempotency/fencing.
+
+### Why is lease expiry checked in SQL rather than Python?
+
+The authoritative ownership state and database time must be evaluated together at commit. A Python object can be stale by the time it is checked. SQL predicates ensure the current row still has matching owner/token/state and an unexpired lease before the transaction mutates it.
+
+### Why use LangChain only for the OpenAI provider?
+
+LangChain provides a consistent async chat-model interface, structured-output support, timeout/retry configuration, and usage metadata. Forge keeps a small internal `ModelProvider` protocol so task handlers do not depend directly on LangChain types. The only concrete provider is currently OpenAI through `langchain-openai`; no other provider is implied.
+
+### Why keep AI outside the scheduler/core?
+
+Model calls are task workloads, not dependency/ownership primitives. Keeping LangChain in `forge/ai/providers` preserves the same DAG, claim, lease, retry, and result semantics for AI and non-AI tasks and prevents provider SDK coupling in the domain model.
+
+### What AI controls are currently implemented?
+
+OpenAI async text/structured output, timeout/retry configuration, prompt character budgets, tool permission metadata, and normalized token usage. Real API calls are opt-in with `OPENAI_API_KEY`; tests use fakes and do not claim provider availability, cost accuracy, streaming, or production AI safety certification.
+
 ## Milestone learning log
 
 Add a short entry after each milestone:

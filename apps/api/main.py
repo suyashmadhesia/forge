@@ -9,6 +9,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from apps.api.errors import register_error_handlers
+from apps.api.routes.cancellation import router as cancellation_router
+from apps.api.routes.executions import router as execution_router
+from apps.api.routes.workers import router as worker_router
 from apps.api.routes.workflows import router as workflow_router
 from forge import __version__
 from forge.infrastructure.database.connectivity import DatabaseConnectivity, PoolSettings
@@ -57,6 +60,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(workflow_router)
+    app.include_router(execution_router)
+    app.include_router(worker_router)
+    app.include_router(cancellation_router)
     register_error_handlers(app)
 
     @app.get("/health/live", tags=["operations"])

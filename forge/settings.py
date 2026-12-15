@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     database_command_timeout_seconds: float = Field(default=5, gt=0, le=60)
     api_host: str = "0.0.0.0"  # noqa: S104 - container processes must listen on all interfaces
     api_port: int = Field(default=8000, ge=1, le=65535)
+    openai_model: str = "gpt-4o-mini"
+    openai_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    openai_max_retries: int = Field(default=2, ge=0, le=10)
+    openai_max_context_characters: int = Field(default=100_000, ge=1, le=1_000_000)
 
 
 @lru_cache

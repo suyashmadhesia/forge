@@ -708,6 +708,7 @@ For each case, document expected durable state, retry behavior, event behavior, 
 - Run the full clean-environment release checklist and tag the release.
 - Generate/version OpenAPI, error-code catalog, authentication guide, pagination/idempotency rules, and example client flows.
 - Provide Docker Compose demo, seed workflows, API collection, and a machine-readable contract-test suite.
+- Create the complete verified system guide covering architecture, module/class responsibilities, normal/failure execution flows, APIs, data/transactions, deployment, scaling, operations, and interview rationale.
 - Conduct backend retrospective and prioritize the frontend backlog.
 
 **Exit:** Sections 12 and 13's backend completion and frontend-handoff checklists pass.

@@ -1,37 +1,16 @@
 import asyncio
-import os
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import text
 
 from forge.application.workflow_schemas import WorkflowDefinitionSchema, definition_hash
 from forge.application.workflow_service import WorkflowNotFoundError, WorkflowService
 from forge.infrastructure.database.models import WorkspaceModel
 from forge.infrastructure.database.repositories.workflows import SqlAlchemyWorkflowRepository
-from forge.infrastructure.database.session import Database, database_from_url
+from forge.infrastructure.database.session import Database
 
 pytestmark = pytest.mark.integration
-
-
-@pytest.fixture
-async def database() -> AsyncIterator[Database]:
-    database_url = os.environ.get("FORGE_TEST_DATABASE_URL")
-    if database_url is None:
-        pytest.skip("set FORGE_TEST_DATABASE_URL to run registry integration tests")
-    os.environ["FORGE_DATABASE_URL"] = database_url
-    config = Config("alembic.ini")
-    config.set_main_option("sqlalchemy.url", database_url)
-    await asyncio.to_thread(command.upgrade, config, "head")
-    database = database_from_url(database_url)
-    async with database.transaction() as session:
-        for table in ("workflow_tasks", "workflow_versions", "workflows", "workspaces"):
-            await session.execute(text(f"TRUNCATE {table} CASCADE"))
-    yield database
-    await database.close()
 
 
 async def create_workspace(database: Database, name: str) -> uuid.UUID:
