@@ -19,12 +19,13 @@ Do not reread the source PDFs for routine work when these maintained documents a
 Forge is a Python-first, PostgreSQL-backed durable runtime for versioned DAG workflows and optional AI-agent workloads. It provides dependency-aware scheduling, distributed workers, durable history, leases/fencing, retries, idempotency hooks, recovery, and observability.
 
 - **Delivery order:** Backend first; frontend starts only after the backend handoff gates pass.
-- **Current milestone:** Sprint 0 — engineering foundation.
-- **Next implementation milestone:** M1 — deterministic in-memory DAG compiler/executor.
-- **Current implementation status:** Sprint 0 foundation implemented and locally validated; no DAG/workflow execution runtime exists yet.
+- **Current milestone:** M2 — durable execution and PostgreSQL persistence.
+- **Next implementation step:** M7 reproducible performance, contention, scaling, and recovery experiments.
+- **Current implementation status:** M1/M2 runtime, M3 ownership, M4 recovery/reliability, M5 OpenAI adapter, and M6 OpenTelemetry/Prometheus/Grafana observability implemented and locally validated; production hardening remains.
 - **Capacity:** Approximately 30 hours per week; milestone gates, not dates, determine completion.
 - **Learning goal:** The project owner is building Forge to learn distributed-systems engineering and to showcase it in interviews. Explain structure, decision drivers, alternatives, trade-offs, invariants, and failure modes—not just implementation steps. Keep `docs/learning/INTERVIEW_GUIDE.md` grounded in actual behavior and update it each milestone.
 - **Production direction:** AWS deployment is planned. The initial production capacity target is 1,000 new DAG executions/second; millions of active DAG executions and 10,000 new DAG executions/second are long-term research goals. None is validated. Preserve horizontal process/data boundaries, bounded resource usage, backpressure, and idempotent protocols. Redis/Kafka/brokers, partitioning, and sharding require workload evidence and ADRs. See ADR-0014.
+- **Final backend documentation gate:** Before frontend handoff, create a complete verified system guide explaining architecture, modules/classes, execution and failure flows, APIs, data/transactions, deployment, scaling, operations, and interview rationale. Do not mark the backend complete without it.
 
 Update this section whenever the active milestone or implementation status changes.
 

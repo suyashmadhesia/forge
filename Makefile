@@ -6,8 +6,8 @@ help: ## Show available commands
 build: ## Build the single Forge application image
 	docker compose build
 
-up: ## Start PostgreSQL and the health-only API
-	docker compose up -d postgres postgres-test api
+up: ## Run migrations and start PostgreSQL, API, scheduler, and worker
+	docker compose up -d postgres postgres-test migrate api scheduler worker
 
 down: ## Stop containers and retain the development database volume
 	docker compose down --remove-orphans

@@ -1,0 +1,24 @@
+groups:
+  - name: forge-operational-symptoms
+    rules:
+      - alert: ForgeQueueBacklog
+        expr: max(forge_queue_oldest_age_seconds) > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Forge tasks are waiting for capacity
+      - alert: ForgeOutboxBacklog
+        expr: max(forge_outbox_backlog) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Forge outbox publication is falling behind
+      - alert: ForgeLeaseRecovery
+        expr: rate(forge_recovered_tasks_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Forge is recovering expired task leases

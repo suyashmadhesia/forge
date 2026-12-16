@@ -2,7 +2,7 @@
 
 Forge is a Python-first, PostgreSQL-backed durable runtime for versioned DAG workflows and optional AI-agent workloads. It is being built as a learning-oriented, research-grade project with explicit execution semantics and reproducible evidence.
 
-> **Current status: Sprint 0.** The repository contains engineering foundations and health/connectivity checks only. DAG execution, durable workflows, distributed workers, recovery, and AI capabilities are not implemented yet.
+> **Current status:** M1–M6 runtime slices are implemented and locally validated; milestone gates are not formally claimed. M7 reproducible benchmarks are next. Production security, deployment, and capacity validation remain incomplete.
 
 ## Start here
 
@@ -30,7 +30,7 @@ make up
 make check
 ```
 
-`make up` starts PostgreSQL, the test PostgreSQL instance, and the health-only API. The scheduler, worker, and migration commands exist as explicit placeholders and are not started because their milestones have not been implemented.
+`make up` starts PostgreSQL, the test PostgreSQL instance, migrations, API, scheduler, and one worker. The scheduler recovers expired leases; the worker registers, heartbeats, claims, executes, renews leases, and drains on shutdown.
 
 Useful commands:
 
@@ -64,13 +64,15 @@ The integration test skips unless `FORGE_TEST_DATABASE_URL` is set. CI and the D
 The Dockerfile builds one non-root Forge image. The same image supports:
 
 ```text
-forge-api         Current health API; management endpoints arrive in M2
-forge-scheduler   Explicit placeholder until M2/M3
-forge-worker      Explicit placeholder until M3
-forge-migrate     Explicit placeholder until the first M2 schema migration
+forge-api         Management and health API
+forge-scheduler   Bounded expired-lease recovery
+forge-worker      Trusted handler execution with claims, leases, and heartbeats
+forge-migrate     One-shot Alembic schema migration
 ```
 
-PostgreSQL uses its own container/image. Production-like deployments will run API, scheduler, workers, and migrations as separate containers from the same immutable Forge image.
+PostgreSQL uses its own container/image. API, scheduler, workers, and migrations run as separate containers from the same immutable Forge image.
+
+Workers load trusted application handlers from comma-separated modules in `FORGE_WORKER_HANDLER_MODULES`. Each module must expose `HANDLERS = {"handler_name": async_handler}`. Package application modules into a derived Forge image or mount them into the worker container; an empty handler registry cannot execute workflow tasks. Handler names in published workflow definitions must match this mapping.
 
 ## Learning and interview approach
 

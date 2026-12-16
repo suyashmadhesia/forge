@@ -14,6 +14,17 @@ x-forge-environment: &forge-environment
   FORGE_DATABASE_POOL_MAX_SIZE: ${FORGE_DATABASE_POOL_MAX_SIZE:-10}
   FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS: ${FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS:-5}
   FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS: ${FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS:-5}
+  FORGE_OTEL_EXPORTER_OTLP_ENDPOINT: ${FORGE_OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
+  FORGE_WORKER_HANDLER_MODULES: ${FORGE_WORKER_HANDLER_MODULES:-}
+  FORGE_WORKER_MAX_CONCURRENCY: ${FORGE_WORKER_MAX_CONCURRENCY:-10}
+  FORGE_WORKER_POLL_INTERVAL_SECONDS: ${FORGE_WORKER_POLL_INTERVAL_SECONDS:-0.1}
+  FORGE_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${FORGE_WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
+  FORGE_WORKER_LEASE_SECONDS: ${FORGE_WORKER_LEASE_SECONDS:-30}
+  FORGE_WORKER_LEASE_RENEWAL_INTERVAL_SECONDS: ${FORGE_WORKER_LEASE_RENEWAL_INTERVAL_SECONDS:-10}
+  FORGE_SCHEDULER_POLL_INTERVAL_SECONDS: ${FORGE_SCHEDULER_POLL_INTERVAL_SECONDS:-1}
+  FORGE_SCHEDULER_RECOVERY_BATCH_SIZE: ${FORGE_SCHEDULER_RECOVERY_BATCH_SIZE:-100}
+  FORGE_METRICS_ENABLED: ${FORGE_METRICS_ENABLED:-true}
+  FORGE_METRICS_PORT: ${FORGE_METRICS_PORT:-9000}
 
 services:
   postgres:
@@ -48,6 +59,14 @@ services:
       timeout: 2s
       retries: 30
 
+  migrate:
+    <<: *forge-image
+    command: ["forge-migrate"]
+    environment: *forge-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     <<: *forge-image
     command: ["forge-api"]
@@ -55,9 +74,33 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     init: true
+
+  scheduler:
+    <<: *forge-image
+    command: ["forge-scheduler"]
+    environment: *forge-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "9001:9000"
+
+  worker:
+    <<: *forge-image
+    command: ["forge-worker"]
+    environment: *forge-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "9002:9000"
 
   test:
     image: forge-runtime-test:${FORGE_IMAGE_TAG:-dev}
@@ -66,12 +109,63 @@ services:
       dockerfile: Dockerfile
       target: test
     profiles: ["test"]
-    command: ["pytest", "tests/integration/test_postgres.py", "-v"]
+    command: ["pytest", "tests/integration", "-v"]
     environment:
+      FORGE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres-test:5432/forge_test
       FORGE_TEST_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-forge}:${POSTGRES_PASSWORD:-forge}@postgres-test:5432/forge_test
     depends_on:
       postgres-test:
         condition: service_healthy
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.140.0
+    profiles: ["observability"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4318:4318"
+
+  tempo:
+    image: grafana/tempo:2.8.2
+    profiles: ["observability"]
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./deploy/otel/tempo.yaml:/etc/tempo.yaml:ro
+      - forge-tempo-data:/var/tempo
+    ports:
+      - "3200:3200"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["observability"]
+    volumes:
+      - ./deploy/prometheus/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+      - forge-prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - forge-grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
 volumes:
   forge-postgres-data:
+  forge-prometheus-data:
+  forge-grafana-data:
+  forge-tempo-data:
