@@ -1,4 +1,4 @@
-"""Bounded single-node durable scheduler loop."""
+"""Bounded durable task claiming and execution for one worker."""
 
 import asyncio
 import time
@@ -8,7 +8,12 @@ from forge.application.scheduler_service import SchedulerService
 from forge.infrastructure.database.repositories.scheduler import SqlAlchemySchedulerRepository
 from forge.infrastructure.database.session import Database
 from forge.infrastructure.telemetry.logging import bind_correlation
-from forge.infrastructure.telemetry.metrics import TASK_DURATION, TASKS_COMPLETED
+from forge.infrastructure.telemetry.metrics import (
+    LEASE_RENEWALS,
+    TASK_DURATION,
+    TASKS_COMPLETED,
+    WORKER_CAPACITY,
+)
 from forge.infrastructure.telemetry.tracing import get_tracer
 
 
@@ -19,22 +24,47 @@ class DurableSchedulerRunner:
         service: SchedulerService,
         worker_id: uuid.UUID,
         max_concurrency: int = 10,
+        lease_seconds: int = 30,
+        lease_renewal_interval_seconds: float = 10,
     ) -> None:
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be at least 1")
+        if lease_seconds < 1:
+            raise ValueError("lease must be at least 1 second")
+        if not 0 < lease_renewal_interval_seconds < lease_seconds:
+            raise ValueError("lease renewal interval must be positive and shorter than the lease")
         self._database = database
         self._service = service
         self._worker_id = worker_id
         self._max_concurrency = max_concurrency
+        self._lease_seconds = lease_seconds
+        self._lease_renewal_interval_seconds = lease_renewal_interval_seconds
+        WORKER_CAPACITY.labels(kind="configured").set(max_concurrency)
+        WORKER_CAPACITY.labels(kind="active").set(0)
 
     async def run_once(self) -> bool:
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(self._run_one()) for _ in range(self._max_concurrency)]
-        return any(task.result() for task in tasks)
+        active = 0
+        try:
+            async with asyncio.TaskGroup() as group:
+                tasks = []
+                for _ in range(self._max_concurrency):
+                    task = group.create_task(self._run_one())
+                    task.add_done_callback(self._update_active_capacity)
+                    tasks.append(task)
+                    active += 1
+                    WORKER_CAPACITY.labels(kind="active").set(active)
+            return any(task.result() for task in tasks)
+        finally:
+            WORKER_CAPACITY.labels(kind="active").set(0)
+
+    def _update_active_capacity(self, task: asyncio.Task[bool]) -> None:
+        WORKER_CAPACITY.labels(kind="active").dec()
 
     async def _run_one(self) -> bool:
         async with self._database.transaction() as session:
-            claimed = await SqlAlchemySchedulerRepository(session).claim_next(self._worker_id)
+            claimed = await SqlAlchemySchedulerRepository(session).claim_next(
+                self._worker_id, self._lease_seconds
+            )
         if claimed is None:
             return False
         bind_correlation(str(claimed.execution_id))
@@ -81,10 +111,11 @@ class DurableSchedulerRunner:
         if not isinstance(task, ClaimedTask):
             raise TypeError("claimed task required")
         while True:
-            await asyncio.sleep(10)
+            await asyncio.sleep(self._lease_renewal_interval_seconds)
             async with self._database.transaction() as session:
                 renewed = await SqlAlchemySchedulerRepository(session).renew_lease(
-                    task.id, task.worker_id, task.fencing_token
+                    task.id, task.worker_id, task.fencing_token, self._lease_seconds
                 )
+            LEASE_RENEWALS.labels(outcome="renewed" if renewed else "lost").inc()
             if not renewed:
                 return

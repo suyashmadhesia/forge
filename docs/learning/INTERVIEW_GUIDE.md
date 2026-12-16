@@ -18,13 +18,16 @@ For each milestone, be able to answer:
 - `pyproject.toml`: package metadata, runtime/development dependencies, command entrypoints, and quality-tool configuration.
 - `uv.lock`: exact resolved dependency graph for repeatable host/CI/container installs.
 - `apps/api/main.py`: composition root and health endpoints; no workflow business logic.
-- `apps/scheduler/main.py` and `apps/worker/main.py`: explicit placeholders, not fake running services.
+- `apps/scheduler/main.py` and `apps/worker/main.py`: process composition roots with signal handling and owned database lifecycle.
+- `forge/runtime/worker.py`: registration, heartbeat, bounded polling, and graceful drain.
+- `forge/runtime/recovery.py`: bounded expired-lease recovery loop.
+- `forge/runtime/handlers.py`: explicit trusted-module handler loading.
 - `forge/settings.py`: environment-based process configuration.
 - `forge/infrastructure/database/connectivity.py`: asyncpg DSN conversion and real connectivity check.
 - `tests/unit`: deterministic checks without infrastructure.
 - `tests/integration`: real PostgreSQL driver checks.
 - `Dockerfile`: one non-root image; different commands select different processes.
-- `compose.yaml`: API and PostgreSQL containers plus an opt-in integration-test container.
+- `compose.yaml`: API, scheduler, worker, and PostgreSQL containers plus an opt-in integration-test container.
 - `.github/workflows/ci.yml`: repeatable quality, database, and image validation.
 
 ## Sprint 0 interview questions
@@ -177,6 +180,18 @@ A paused/partitioned worker may finish after another worker reclaimed the task. 
 
 The authoritative ownership state and database time must be evaluated together at commit. A Python object can be stale by the time it is checked. SQL predicates ensure the current row still has matching owner/token/state and an unexpired lease before the transaction mutates it.
 
+### Why separate worker heartbeats from task lease renewal?
+
+The worker heartbeat says the process is registered and responsive. A task lease says one worker owns one specific task attempt. They have different scopes and failure implications, so the process heartbeats independently while each running attempt renews with its worker ID and fencing token.
+
+### What does graceful worker drain guarantee?
+
+SIGINT/SIGTERM stops new polling, lets the current bounded batch finish, and then marks the worker `DRAINING`. It does not forcibly cancel arbitrary handlers or undo external side effects. A hard kill still relies on lease expiry, recovery, and fencing.
+
+### Why use explicit handler modules instead of importing names from workflow definitions?
+
+Workflow definitions are durable data and may come from API callers. Importing arbitrary paths from them would turn data into code-loading authority. Operators configure trusted modules at deployment, and each module exposes an explicit handler mapping. This is not a sandbox for hostile handlers.
+
 ### Why use LangChain only for the OpenAI provider?
 
 LangChain provides a consistent async chat-model interface, structured-output support, timeout/retry configuration, and usage metadata. Forge keeps a small internal `ModelProvider` protocol so task handlers do not depend directly on LangChain types. The only concrete provider is currently OpenAI through `langchain-openai`; no other provider is implied.
@@ -188,6 +203,18 @@ Model calls are task workloads, not dependency/ownership primitives. Keeping Lan
 ### What AI controls are currently implemented?
 
 OpenAI async text/structured output, timeout/retry configuration, prompt character budgets, tool permission metadata, and normalized token usage. Real API calls are opt-in with `OPENAI_API_KEY`; tests use fakes and do not claim provider availability, cost accuracy, streaming, or production AI safety certification.
+
+### Why does an interrupted AI stream retry from a new attempt?
+
+Provider stream position is not a durable Forge checkpoint. Committing partial text as success would corrupt task output, while resuming at a token offset is not a portable provider contract. Forge reports interruption progress for diagnosis, then uses normal lease recovery and a new fencing token. Repeated provider calls and cost remain possible under at-least-once execution.
+
+### Why record AI usage in execution events?
+
+Token counts and estimated costs are operational history, not scheduler state. Writing usage events with the guarded task result keeps them consistent with the successful attempt; execution reconciliation aggregates successful task envelopes. Unknown costs remain incomplete rather than being presented as zero.
+
+### Why separate queue age from worker capacity?
+
+Queue age measures how long work waits; active/configured capacity explains whether workers are saturated. Together they provide a better scaling signal than CPU alone. They do not remove the need to watch PostgreSQL pool and contention limits.
 
 ### Why OpenTelemetry, Prometheus, and Grafana together?
 

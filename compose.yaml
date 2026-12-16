@@ -15,6 +15,16 @@ x-forge-environment: &forge-environment
   FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS: ${FORGE_DATABASE_POOL_ACQUIRE_TIMEOUT_SECONDS:-5}
   FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS: ${FORGE_DATABASE_COMMAND_TIMEOUT_SECONDS:-5}
   FORGE_OTEL_EXPORTER_OTLP_ENDPOINT: ${FORGE_OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318/v1/traces}
+  FORGE_WORKER_HANDLER_MODULES: ${FORGE_WORKER_HANDLER_MODULES:-}
+  FORGE_WORKER_MAX_CONCURRENCY: ${FORGE_WORKER_MAX_CONCURRENCY:-10}
+  FORGE_WORKER_POLL_INTERVAL_SECONDS: ${FORGE_WORKER_POLL_INTERVAL_SECONDS:-0.1}
+  FORGE_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${FORGE_WORKER_HEARTBEAT_INTERVAL_SECONDS:-5}
+  FORGE_WORKER_LEASE_SECONDS: ${FORGE_WORKER_LEASE_SECONDS:-30}
+  FORGE_WORKER_LEASE_RENEWAL_INTERVAL_SECONDS: ${FORGE_WORKER_LEASE_RENEWAL_INTERVAL_SECONDS:-10}
+  FORGE_SCHEDULER_POLL_INTERVAL_SECONDS: ${FORGE_SCHEDULER_POLL_INTERVAL_SECONDS:-1}
+  FORGE_SCHEDULER_RECOVERY_BATCH_SIZE: ${FORGE_SCHEDULER_RECOVERY_BATCH_SIZE:-100}
+  FORGE_METRICS_ENABLED: ${FORGE_METRICS_ENABLED:-true}
+  FORGE_METRICS_PORT: ${FORGE_METRICS_PORT:-9000}
 
 services:
   postgres:
@@ -68,6 +78,30 @@ services:
         condition: service_completed_successfully
     init: true
 
+  scheduler:
+    <<: *forge-image
+    command: ["forge-scheduler"]
+    environment: *forge-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "9001:9000"
+
+  worker:
+    <<: *forge-image
+    command: ["forge-worker"]
+    environment: *forge-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "9002:9000"
+
   test:
     image: forge-runtime-test:${FORGE_IMAGE_TAG:-dev}
     build:
@@ -92,11 +126,22 @@ services:
     ports:
       - "4318:4318"
 
+  tempo:
+    image: grafana/tempo:2.8.2
+    profiles: ["observability"]
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./deploy/otel/tempo.yaml:/etc/tempo.yaml:ro
+      - forge-tempo-data:/var/tempo
+    ports:
+      - "3200:3200"
+
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: ["observability"]
     volumes:
       - ./deploy/prometheus/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/alerts.yaml:/etc/prometheus/alerts.yaml:ro
       - forge-prometheus-data:/prometheus
     ports:
       - "9090:9090"
@@ -123,3 +168,4 @@ volumes:
   forge-postgres-data:
   forge-prometheus-data:
   forge-grafana-data:
+  forge-tempo-data:

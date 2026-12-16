@@ -36,5 +36,13 @@ def instrument_app(app: FastAPI) -> None:
         return response
 
     @app.get("/metrics", include_in_schema=False)
-    async def metrics() -> Response:
+    async def metrics(request: Request) -> Response:
+        from forge.infrastructure.database.session import Database
+        from forge.infrastructure.telemetry.runtime import record_operational_metrics
+
+        database = request.app.state.registry_database
+        if isinstance(database, Database):
+            async with database.session() as session:
+                await record_operational_metrics(session)
+            database.record_pool_metrics()
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

@@ -18,6 +18,7 @@ from forge.infrastructure.database.models import (
     WorkerModel,
     WorkflowTaskModel,
 )
+from forge.infrastructure.database.repositories.reconciliation import reconcile_execution
 
 
 class SqlAlchemySchedulerRepository:
@@ -181,12 +182,31 @@ class SqlAlchemySchedulerRepository:
             )
         )
         if succeeded:
+            from forge.ai.durable import extract_usage
+
+            usage = extract_usage(output)
+            if usage is not None:
+                from forge.ai.durable import usage_output
+
+                self._session.add(
+                    ExecutionEventModel(
+                        id=uuid.uuid4(),
+                        execution_id=execution.id,
+                        task_execution_id=task.id,
+                        event_type="AI_USAGE_RECORDED",
+                        payload={
+                            "task_key": definition.task_key,
+                            "attempt": task.attempt_count,
+                            "usage": usage_output(usage),
+                        },
+                    )
+                )
             await self._unlock_ready_children(task.execution_id)
         else:
             await self._block_descendants(
                 task.execution_id, definition.task_key, definition.task_key
             )
-        await self._reconcile(execution)
+        await reconcile_execution(self._session, execution)
         await self._session.flush()
 
     async def renew_lease(
@@ -269,54 +289,3 @@ class SqlAlchemySchedulerRepository:
                 task.error = {"code": "BLOCKED_BY_FAILED_ANCESTOR", "ancestor": ancestor}
                 blocked.add(definition.task_key)
                 changed = True
-
-    async def _reconcile(self, execution: ExecutionModel) -> None:
-        statuses = list(
-            await self._session.scalars(
-                select(TaskExecutionModel.status).where(
-                    TaskExecutionModel.execution_id == execution.id
-                )
-            )
-        )
-        if any(status in ("READY", "QUEUED", "RUNNING") for status in statuses):
-            return
-        if execution.status == "CANCELLING":
-            execution.status = "CANCELLED"
-        elif all(status == "SUCCEEDED" for status in statuses):
-            execution.status = "COMPLETED"
-            execution.output = await self._leaf_outputs(execution.id)
-        elif any(status == "TIMED_OUT" for status in statuses):
-            execution.status = "TIMED_OUT"
-            execution.error = {"code": "TASK_EXECUTION_TIMED_OUT"}
-        elif any(status == "FAILED" for status in statuses):
-            execution.status = "FAILED"
-            execution.error = {"code": "TASK_EXECUTION_FAILED"}
-        else:
-            return
-        execution.completed_at = func.now()
-        self._session.add(
-            ExecutionEventModel(
-                id=uuid.uuid4(),
-                execution_id=execution.id,
-                event_type=f"EXECUTION_{execution.status}",
-                payload={},
-            )
-        )
-
-    async def _leaf_outputs(self, execution_id: uuid.UUID) -> dict[str, Any]:
-        rows = await self._session.execute(
-            select(WorkflowTaskModel.task_key, TaskExecutionModel.output)
-            .join(TaskExecutionModel)
-            .where(
-                TaskExecutionModel.execution_id == execution_id,
-                TaskExecutionModel.status == "SUCCEEDED",
-            )
-        )
-        outputs = {str(key): output for key, output in rows}
-        dependency_lists = await self._session.scalars(
-            select(WorkflowTaskModel.dependencies)
-            .join(TaskExecutionModel)
-            .where(TaskExecutionModel.execution_id == execution_id)
-        )
-        flattened = {dependency for dependencies in dependency_lists for dependency in dependencies}
-        return {key: value for key, value in outputs.items() if key not in flattened}

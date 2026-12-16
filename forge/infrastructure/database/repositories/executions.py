@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forge.application.execution_service import (
@@ -37,6 +37,13 @@ class SqlAlchemyExecutionRepository:
         idempotency_key: str | None,
     ) -> ExecutionRecord:
         if idempotency_key is not None:
+            await self._session.execute(
+                select(
+                    func.pg_advisory_xact_lock(
+                        func.hashtextextended(f"{workspace_id}:{idempotency_key}", 0)
+                    )
+                )
+            )
             existing = await self._find_idempotent(workspace_id, idempotency_key)
             if existing is not None:
                 if (
@@ -139,13 +146,19 @@ class SqlAlchemyExecutionRepository:
         ]
 
     async def list_events(
-        self, workspace_id: uuid.UUID, execution_id: uuid.UUID
+        self,
+        workspace_id: uuid.UUID,
+        execution_id: uuid.UUID,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[ExecutionEventRecord]:
         await self.get(workspace_id, execution_id)
         events = await self._session.scalars(
             select(ExecutionEventModel)
             .where(ExecutionEventModel.execution_id == execution_id)
             .order_by(ExecutionEventModel.created_at, ExecutionEventModel.id)
+            .limit(limit)
+            .offset(offset)
         )
         return [
             ExecutionEventRecord(event.id, event.event_type, event.payload, event.created_at)

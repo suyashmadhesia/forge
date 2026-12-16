@@ -1,12 +1,18 @@
+import asyncio
 import os
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from apps.api.main import create_app
-from forge.infrastructure.database.models import WorkspaceModel
-from forge.infrastructure.database.session import database_from_url
+from forge.application.workflow_schemas import WorkflowDefinitionSchema
+from forge.application.workflow_service import WorkflowService
+from forge.infrastructure.database.models import ExecutionModel, WorkspaceModel
+from forge.infrastructure.database.repositories.executions import SqlAlchemyExecutionRepository
+from forge.infrastructure.database.repositories.workflows import SqlAlchemyWorkflowRepository
+from forge.infrastructure.database.session import Database, database_from_url
 
 pytestmark = pytest.mark.integration
 
@@ -63,6 +69,21 @@ def test_execution_creation_is_idempotent_and_inspectable() -> None:
         events = client.get(f"/api/v1/executions/{execution_id}/events", headers=headers)
         assert events.status_code == 200, events.text
         assert [event["event_type"] for event in events.json()] == ["EXECUTION_CREATED"]
+        empty_page = client.get(
+            f"/api/v1/executions/{execution_id}/events?limit=1&offset=1", headers=headers
+        )
+        assert empty_page.status_code == 200
+        assert empty_page.json() == []
+        assert (
+            client.get(
+                f"/api/v1/executions/{execution_id}/events?limit=501", headers=headers
+            ).status_code
+            == 422
+        )
+
+        workers = client.get("/api/v1/workers?limit=10&offset=0")
+        assert workers.status_code == 200
+        assert isinstance(workers.json(), list)
 
         conflict = client.post(
             "/api/v1/executions",
@@ -71,3 +92,37 @@ def test_execution_creation_is_idempotent_and_inspectable() -> None:
         )
         assert conflict.status_code == 409, conflict.text
         assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+async def test_concurrent_idempotent_starts_return_one_execution(database: Database) -> None:
+    workspace_id = uuid.uuid4()
+    idempotency_key = f"concurrent-{uuid.uuid4()}"
+    async with database.transaction() as session:
+        session.add(WorkspaceModel(id=workspace_id, name="concurrent-execution"))
+        await session.flush()
+        workflow = await WorkflowService(SqlAlchemyWorkflowRepository(session)).create_workflow(
+            workspace_id,
+            "concurrent-execution",
+            None,
+            WorkflowDefinitionSchema.model_validate(
+                {"tasks": [{"key": "root", "handler": "root"}]}
+            ),
+        )
+
+    async def start() -> uuid.UUID:
+        async with database.transaction() as session:
+            record = await SqlAlchemyExecutionRepository(session).start(
+                workspace_id, workflow.id, 1, {"value": 42}, idempotency_key
+            )
+            return record.id
+
+    execution_ids = await asyncio.gather(start(), start())
+
+    assert execution_ids[0] == execution_ids[1]
+    async with database.session() as session:
+        count = await session.scalar(
+            select(func.count())
+            .select_from(ExecutionModel)
+            .where(ExecutionModel.workspace_id == workspace_id)
+        )
+        assert count == 1

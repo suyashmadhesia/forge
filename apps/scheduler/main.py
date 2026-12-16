@@ -1,11 +1,34 @@
-"""Scheduler command placeholder; scheduling begins in M2."""
+"""Scheduler and expired-lease recovery process entrypoint."""
+
+import asyncio
+
+from forge.infrastructure.database.session import Database
+from forge.infrastructure.telemetry.logging import configure_logging
+from forge.infrastructure.telemetry.tracing import configure_tracing
+from forge.runtime.process import install_signal_handlers
+from forge.runtime.recovery import SchedulerProcess
+from forge.settings import get_settings
+
+
+async def serve() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    configure_tracing("forge-scheduler", settings.otel_exporter_otlp_endpoint)
+    if settings.metrics_enabled:
+        from prometheus_client import start_http_server
+
+        start_http_server(settings.metrics_port, settings.metrics_host)
+    database = Database(settings)
+    stop = asyncio.Event()
+    install_signal_handlers(stop)
+    try:
+        await SchedulerProcess(database, settings).run(stop)
+    finally:
+        await database.close()
 
 
 def run() -> None:
-    raise SystemExit(
-        "forge-scheduler is reserved for M2/M3 and is not implemented in Sprint 0. "
-        "Use forge-api for the current health surface."
-    )
+    asyncio.run(serve())
 
 
 if __name__ == "__main__":

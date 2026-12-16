@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from apps.api.dependencies import WorkerServiceDependency
@@ -33,6 +33,15 @@ class WorkerResponse(BaseModel):
     @classmethod
     def from_record(cls, record: WorkerRecord) -> "WorkerResponse":
         return cls(**{field: getattr(record, field) for field in cls.model_fields})
+
+
+@router.get("", response_model=list[WorkerResponse])
+async def list_workers(
+    service: WorkerServiceDependency,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[WorkerResponse]:
+    return [WorkerResponse.from_record(record) for record in await service.list(limit, offset)]
 
 
 @router.post("/register", response_model=WorkerResponse)

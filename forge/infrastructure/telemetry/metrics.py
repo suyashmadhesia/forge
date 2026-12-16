@@ -1,6 +1,6 @@
 """Bounded-cardinality Prometheus metrics for Forge runtime behavior."""
 
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 
 TASKS_COMPLETED = Counter(
     "forge_tasks_completed_total",
@@ -36,6 +36,24 @@ AI_TOKENS = Counter(
     "forge_ai_tokens_total",
     "AI provider token usage",
     ["provider", "kind"],
+)
+QUEUE_OLDEST_AGE = Gauge(
+    "forge_queue_oldest_age_seconds",
+    "Age of the oldest due claimable task; zero when no task is waiting",
+)
+WORKER_CAPACITY = Gauge(
+    "forge_worker_capacity",
+    "Configured and currently executing task slots for this worker",
+    ["kind"],
+)
+DATABASE_POOL = Gauge(
+    "forge_database_pool_connections",
+    "Current SQLAlchemy pool connections for this process",
+    ["state"],
+)
+OUTBOX_BACKLOG = Gauge(
+    "forge_outbox_backlog",
+    "Unpublished durable outbox records observed by the scheduler",
 )
 HTTP_REQUESTS = Counter(
     "forge_http_requests_total",

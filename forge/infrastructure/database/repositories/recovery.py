@@ -13,6 +13,7 @@ from forge.infrastructure.database.models import (
     TaskExecutionModel,
     WorkflowTaskModel,
 )
+from forge.infrastructure.database.repositories.reconciliation import reconcile_execution
 from forge.recovery.retry_policy import retry_delay_seconds
 
 
@@ -36,7 +37,7 @@ class SqlAlchemyRecoveryRepository:
         execution = await self._session.scalar(
             select(ExecutionModel).where(ExecutionModel.id == task.execution_id).with_for_update()
         )
-        if execution is None or execution.status not in ("PENDING", "RUNNING"):
+        if execution is None or execution.status not in ("PENDING", "RUNNING", "CANCELLING"):
             return False
         definition = await self._session.scalar(
             select(WorkflowTaskModel).where(WorkflowTaskModel.id == task.workflow_task_id)
@@ -56,7 +57,12 @@ class SqlAlchemyRecoveryRepository:
 
         task.lease_owner = None
         task.lease_expires_at = None
-        if task.attempt_count < definition.max_attempts:
+        if execution.status == "CANCELLING":
+            task.status = "CANCELLED"
+            task.completed_at = func.now()
+            task.error = {"code": "EXECUTION_CANCELLED"}
+            event_type = "TASK_CANCELLED"
+        elif task.attempt_count < definition.max_attempts:
             delay = retry_delay_seconds(task.attempt_count)
             task.status = "RETRY_WAIT"
             task.available_at = func.now() + func.make_interval(0, 0, 0, 0, 0, 0, delay)
@@ -68,9 +74,7 @@ class SqlAlchemyRecoveryRepository:
             task.error = {"code": "LEASE_EXPIRED", "retryable": False}
             event_type = "TASK_RECOVERY_EXHAUSTED"
             await self._block_descendants(task.execution_id, definition.task_key)
-            execution.status = "FAILED"
-            execution.error = {"code": "TASK_RECOVERY_EXHAUSTED"}
-            execution.completed_at = func.now()
+        await reconcile_execution(self._session, execution)
         payload = {"task_key": definition.task_key, "attempt": task.attempt_count}
         self._session.add(
             ExecutionEventModel(

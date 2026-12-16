@@ -1,9 +1,11 @@
-"""Inspectable tool registration and permission checks."""
+"""Inspectable tool registration, permission checks, and bounded invocation."""
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
 from forge.ai.models import AIToolPermissionError
+from forge.core.task.context import TaskContext
 from forge.core.task.handler import TaskHandler
 
 
@@ -34,3 +36,17 @@ class ToolRegistry:
         if not tool.permissions <= granted_permissions:
             raise AIToolPermissionError(f"Missing permissions for tool: {name}")
         return tool
+
+    async def invoke(
+        self,
+        name: str,
+        context: TaskContext,
+        granted_permissions: frozenset[str],
+        call_count: int,
+        max_calls: int = 10,
+    ) -> object:
+        if max_calls < 1 or call_count < 0 or call_count >= max_calls:
+            raise AIToolPermissionError("Tool call budget exhausted")
+        tool = self.resolve(name, granted_permissions)
+        async with asyncio.timeout(tool.timeout_seconds):
+            return await tool.handler(context)

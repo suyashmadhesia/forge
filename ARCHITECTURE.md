@@ -22,7 +22,7 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Architecture map | Implemented | `ARCHITECTURE.md` |
 | Backend roadmap | Implemented | `BACKEND_IMPLEMENTATION_PLAN.md` |
 | Python package/tooling | Implemented | `pyproject.toml`, `uv.lock`, Ruff, mypy, pytest |
-| Docker image/Compose | Implemented for Sprint 0 | `Dockerfile`, `compose.yaml`; separate process containers from M3 |
+| Docker image/Compose | Implemented for local runtime | `Dockerfile`, `compose.yaml`; separate API/scheduler/worker containers |
 | Health API/configuration | Implemented | `apps/api/main.py`, `forge/settings.py` |
 | Bounded PostgreSQL connectivity | Implemented | `forge/infrastructure/database/connectivity.py`; asyncpg pool/timeouts |
 | CI workflow | Configured; remote run pending | `.github/workflows/ci.yml` |
@@ -33,8 +33,6 @@ Forge validates and versions DAG workflows, creates durable executions in Postgr
 | Durable scheduling/result propagation | Implemented | Single-node runner, guarded result commits, reconciliation |
 | Distributed worker ownership | Implemented | Worker lifecycle, atomic claims/attempts, leases/fencing |
 | Recovery/reliability | Implemented locally | Reaper, retries, heartbeat renewal, task timeouts, cancellation, checkpoints, outbox publication |
-| Distributed workers | Planned | M3 / Sprints 5–7 |
-| Recovery/reliability | Planned | M4 / Sprints 8–11 |
 | AI runtime | Implemented OpenAI-only slice | `forge/ai/`; LangChain OpenAI adapter, tools, context, usage |
 | Observability | Implemented initial stack | JSON logs, OpenTelemetry/OTLP, Prometheus, Grafana, `/metrics` |
 | Benchmarks | Planned | M7 / Sprints 17–19 |
@@ -63,7 +61,7 @@ One-shot [migrate container] runs before compatible application rollout.
 All Forge containers use the same immutable Forge image with different commands.
 ```
 
-### Process commands (planned contract)
+### Process commands
 
 | Container command | Responsibility |
 |---|---|
@@ -72,7 +70,7 @@ All Forge containers use the same immutable Forge image with different commands.
 | `forge-worker` | Registration, heartbeat, claims, execution, renewal, commits, drain |
 | `forge-migrate` | One-shot Alembic upgrade and migration verification |
 
-The command names are implemented in `pyproject.toml`. `forge-api` currently serves liveness/readiness; the other commands exit with explicit not-implemented messages until their milestones. The API, scheduler, and workers are separate processes/containers in production-like tests. PostgreSQL and optional telemetry services are not bundled into the Forge image.
+The command names are implemented in `pyproject.toml`. The API serves management and health endpoints; the scheduler performs bounded expired-lease recovery; workers register, heartbeat, claim, execute, renew, and drain. Compose runs these as separate containers. PostgreSQL and optional telemetry services are not bundled into the Forge image.
 
 ## 4. Dependency direction
 
@@ -99,7 +97,7 @@ Paths below are **targets unless marked implemented here**; do not create empty 
 Implemented Sprint 0 contracts:
 
 - `apps.api.main:create_app()` builds the FastAPI health surface; `run()` starts uvicorn.
-- `apps.scheduler.main:run()`, `apps.worker.main:run()`, and `forge.infrastructure.database.migrate:run()` explicitly report their unimplemented milestone.
+- `apps.scheduler.main:run()` and `apps.worker.main:run()` configure telemetry, install SIGINT/SIGTERM handlers, own a bounded database pool, and close it on exit. `forge-migrate` runs Alembic migrations.
 - `forge.settings.Settings` loads `FORGE_*` environment configuration; `get_settings()` caches process settings.
 - `forge.infrastructure.database.connectivity.asyncpg_dsn()` converts the canonical SQLAlchemy URL for asyncpg.
 - `PoolSettings` defines bounded min/max connections and acquisition/command timeouts.
@@ -121,11 +119,14 @@ Implemented M1 compiler contracts:
 - `POST /api/v1/workflows`, `POST /api/v1/workflows/{id}/versions`, and `GET /api/v1/workflows/{id}` use the development `X-Workspace-ID` context. This is not production authentication.
 - Alembic migration `20261216_0001` creates registry tables and update/delete triggers enforcing immutable published versions/tasks. `forge-migrate` runs migrations before API startup in Compose.
 - `ExecutionService` and `SqlAlchemyExecutionRepository` atomically create an execution pinned to an immutable version, all task rows, and `EXECUTION_CREATED` event.
-- Root tasks start `READY`; tasks with dependencies start `BLOCKED`. No scheduler currently promotes or claims them.
-- Execution idempotency is scoped by workspace/key; same workflow version/input returns the existing execution and different content returns `IDEMPOTENCY_CONFLICT`.
+- Root tasks start `READY`; tasks with dependencies start `BLOCKED`. Worker processes claim eligible tasks after registration.
+- Execution idempotency is scoped by workspace/key; same workflow version/input returns the existing execution and different content returns `IDEMPOTENCY_CONFLICT`. A transaction-scoped PostgreSQL advisory lock serializes concurrent starts for one key before the existing-row check.
 - `POST /api/v1/executions`, `GET /api/v1/executions/{id}`, `/tasks`, and `/events` provide durable creation/inspection. Migration `20261216_0002` enforces state constraints and append-only events.
-- `DurableSchedulerRunner` bounds concurrent development claims; claim and result commit are separate transactions.
+- `DurableSchedulerRunner` bounds concurrent worker claims; claim and result commit are separate transactions. Lease duration and renewal interval are configurable, with renewal required before expiry.
+- `WorkerProcess` registers a stable worker ID, heartbeats independently, stops polling on shutdown, finishes the current bounded polling batch, and marks the worker `DRAINING`. `SchedulerProcess` runs bounded recovery batches.
+- `FORGE_WORKER_HANDLER_MODULES` loads comma-separated trusted modules exposing `HANDLERS` mappings of handler names to async callables. Application modules must be included in or mounted into the worker image; an empty registry is valid but cannot execute named handlers.
 - `SqlAlchemySchedulerRepository` atomically starts eligible tasks and commits result/event/dependency changes. Completion locks the execution row, unlocks joins only when all parents succeed, blocks failed descendants, and reconciles terminal execution state.
+- `reconcile_execution()` is shared by scheduler and recovery transactions. `RETRY_WAIT` remains active, so independent retryable work must settle before an execution becomes terminal.
 - Initial execution output is a map of successful leaf-task outputs (C-07).
 - `WorkerService` supports register/heartbeat/drain through `/api/v1/workers/*`; worker IDs are stable UUIDs and draining workers cannot claim.
 - M3 claim transaction validates active worker, locks one eligible task, assigns owner/expiry, increments attempt/fencing counters, inserts `task_attempts`, records start event, and commits before handler execution.
@@ -133,17 +134,20 @@ Implemented M1 compiler contracts:
 - `renew_lease()` accepts only current owner/token/state with an unexpired lease; the runner renews during long handlers.
 - `RecoveryService` locks/re-reads expired tasks, interrupts attempts, schedules bounded `RETRY_WAIT` or exhausts to `FAILED`, and records event/outbox intent atomically.
 - `CancellationService` records `CANCELLING` and cancels non-running tasks without deleting history; active handlers are cooperative and not forcibly terminated.
-- `CheckpointManager` writes serializable checkpoints only for current worker/token ownership. `outbox_events` is durable but has no external publisher yet.
+- `CheckpointManager` writes serializable checkpoints only for the exact running attempt, current worker/token ownership, and an unexpired lease. `outbox_events` is durable but has no external publisher yet.
 - Task timeouts use `asyncio.timeout` and produce `TIMED_OUT` task/attempt/execution states. Claims include latest checkpoint and stable idempotency key.
-- Cancellation immediately finalizes when no attempt runs; otherwise guarded attempt completion reconciles `CANCELLING` to `CANCELLED`. Inactive executions cannot be claimed.
+- Cancellation immediately finalizes when no attempt runs; otherwise guarded attempt completion or expired-lease recovery reconciles `CANCELLING` to `CANCELLED`. Inactive executions cannot be claimed.
 - `SqlAlchemyOutboxRepository.publish_next()` retries failed publication and marks success only after publisher return; `IdempotentConsumer` deduplicates event IDs.
 - Workflow-level deadlines and real AWS process-kill/network-partition drills remain later hardening, not current claims.
 - `LangChainOpenAIProvider` is the only concrete AI provider, using `langchain-openai`'s async `ChatOpenAI`; `ModelProvider` keeps provider SDKs outside core.
-- `AIService` supports text/structured requests and normalized token usage. `ToolRegistry` enforces schemas/permissions metadata; context budgets reject oversized prompts.
+- `AIService` supports text/structured requests, bounded streaming with interruption progress, normalized token usage, and known-cost budgets. `ToolRegistry` enforces schemas/permissions, timeouts, and call budgets; context budgets reject oversized prompts.
+- `forge.ai.durable.response_output()` creates serializable AI result envelopes. Successful task commits record per-attempt usage and execution reconciliation records aggregate usage; costs are marked estimated/incomplete when unavailable.
 - `examples/ai_research_agent/main.py` demonstrates a real OpenAI task when `OPENAI_API_KEY` is supplied. No real provider call is made by tests.
 - `apps/api/telemetry.py` instruments FastAPI, propagates `X-Request-ID`, exposes Prometheus `/metrics`, and records bounded route/method/status labels.
 - `forge/infrastructure/telemetry/` contains JSON logging, OpenTelemetry tracing, and bounded runtime metrics. Task spans include execution/task/attempt/worker attributes; Prometheus labels exclude those IDs.
-- Compose `observability` profile starts OTLP Collector, Prometheus, and Grafana with a provisioned Forge dashboard. Local collector uses debug export; retained production trace backend is not configured.
+- Compose `observability` profile starts OTLP Collector, Tempo, Prometheus, and Grafana with a provisioned Forge dashboard and Tempo datasource. Local Tempo retains blocks for 24 hours; production retention/backup is not certified.
+- Scheduler/worker metrics listen on port 9000 when enabled. Queue age/outbox snapshots, worker capacity, lease renewals, and process-local pool gauges use bounded labels; Prometheus scrapes all three processes.
+- Execution events and worker-health APIs support bounded `limit`/`offset` pagination. `docs/operations/m5-m6-gate.md` contains operational runbooks and gate evidence.
 
 | Path | Owns | Must not own |
 |---|---|---|

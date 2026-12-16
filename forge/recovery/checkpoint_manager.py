@@ -3,10 +3,14 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from forge.infrastructure.database.models import CheckpointModel, TaskExecutionModel
+from forge.infrastructure.database.models import (
+    CheckpointModel,
+    TaskAttemptModel,
+    TaskExecutionModel,
+)
 
 
 class CheckpointManager:
@@ -25,11 +29,21 @@ class CheckpointManager:
         if checkpoint_number < 1:
             raise ValueError("checkpoint_number must be at least 1")
         owned = await self._session.scalar(
-            select(TaskExecutionModel.id).where(
+            select(TaskExecutionModel.id)
+            .join(
+                TaskAttemptModel,
+                TaskAttemptModel.task_execution_id == TaskExecutionModel.id,
+            )
+            .where(
                 TaskExecutionModel.id == task_execution_id,
                 TaskExecutionModel.status == "RUNNING",
                 TaskExecutionModel.lease_owner == worker_id,
                 TaskExecutionModel.fencing_token == fencing_token,
+                TaskExecutionModel.lease_expires_at > func.now(),
+                TaskAttemptModel.id == attempt_id,
+                TaskAttemptModel.worker_id == worker_id,
+                TaskAttemptModel.fencing_token == fencing_token,
+                TaskAttemptModel.status == "RUNNING",
             )
         )
         if owned is None:

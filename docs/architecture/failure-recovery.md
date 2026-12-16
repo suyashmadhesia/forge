@@ -10,15 +10,15 @@
 4. Result commit requires current worker/token/state/unexpired lease and running attempt.
 5. If the lease expires, recovery locks and re-reads the task, marks the running attempt `INTERRUPTED`, clears ownership, and applies `max_attempts`.
 6. Remaining attempts produce `RETRY_WAIT` with bounded exponential backoff. Due tasks can be claimed with a higher fencing token.
-7. Exhausted attempts become `FAILED`; descendants are blocked and the execution fails.
+7. Exhausted attempts become `FAILED`; descendants are blocked. The execution fails only after all independent active work, including `RETRY_WAIT`, has settled.
 
 ## Cancellation
 
-`POST /api/v1/executions/{id}/cancel` records `CANCELLING` and cancels non-running tasks. If no attempt is running, the execution immediately becomes `CANCELLED`. If an attempt is running, its guarded completion reconciles the execution to `CANCELLED`. New claims are rejected for inactive executions. Running handlers are not forcibly terminated by this operation, and external side effects cannot be undone.
+`POST /api/v1/executions/{id}/cancel` records `CANCELLING` and cancels non-running tasks. If no attempt is running, the execution immediately becomes `CANCELLED`. If an attempt is running, its guarded completion or expired-lease recovery reconciles the execution to `CANCELLED`. New claims are rejected for inactive executions. Running handlers are not forcibly terminated by this operation, and external side effects cannot be undone.
 
 ## Checkpoints
 
-A checkpoint is an application-defined serializable recovery boundary, not a Python stack snapshot. Writes require current worker identity and fencing token. Claims load the latest checkpoint into `TaskContext`; handlers also receive a stable `{workspace_id}:{execution_id}:{task_key}` idempotency key.
+A checkpoint is an application-defined serializable recovery boundary, not a Python stack snapshot. Writes require the exact running attempt, current worker identity and fencing token, and an unexpired lease. Claims load the latest checkpoint into `TaskContext`; handlers also receive a stable `{workspace_id}:{execution_id}:{task_key}` idempotency key.
 
 ## Outbox
 

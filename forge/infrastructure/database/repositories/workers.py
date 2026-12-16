@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from forge.application.worker_service import WorkerDrainingError, WorkerNotFoundError, WorkerRecord
@@ -42,6 +42,7 @@ class SqlAlchemyWorkerRepository:
             raise WorkerDrainingError()
         worker.last_heartbeat_at = func.now()
         await self._session.flush()
+        await self._session.refresh(worker)
         return self._record(worker)
 
     async def drain(self, worker_id: uuid.UUID) -> WorkerRecord:
@@ -51,6 +52,15 @@ class SqlAlchemyWorkerRepository:
         worker.status = "DRAINING"
         await self._session.flush()
         return self._record(worker)
+
+    async def list(self, limit: int = 100, offset: int = 0) -> list[WorkerRecord]:
+        workers = await self._session.scalars(
+            select(WorkerModel)
+            .order_by(WorkerModel.last_heartbeat_at.desc(), WorkerModel.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return [self._record(worker) for worker in workers]
 
     @staticmethod
     def _record(worker: WorkerModel) -> WorkerRecord:

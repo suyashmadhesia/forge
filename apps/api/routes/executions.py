@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, Header, Query, status
 from pydantic import BaseModel, Field
 
 from apps.api.dependencies import ExecutionServiceDependency, WorkspaceId
@@ -100,6 +100,8 @@ async def list_events(
     execution_id: uuid.UUID,
     workspace_id: WorkspaceId,
     service: ExecutionServiceDependency,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ExecutionEventResponse]:
-    records = await service.list_events(workspace_id, execution_id)
+    records = await service.list_events(workspace_id, execution_id, limit, offset)
     return [ExecutionEventResponse.from_record(record) for record in records]

@@ -26,6 +26,8 @@ class WorkerRepository(Protocol):
 
     async def drain(self, worker_id: uuid.UUID) -> WorkerRecord: ...
 
+    async def list(self, limit: int = 100, offset: int = 0) -> list[WorkerRecord]: ...
+
 
 class WorkerService:
     def __init__(self, repository: WorkerRepository) -> None:
@@ -41,6 +43,9 @@ class WorkerService:
 
     async def drain(self, worker_id: uuid.UUID) -> WorkerRecord:
         return await self._repository.drain(worker_id)
+
+    async def list(self, limit: int = 100, offset: int = 0) -> list[WorkerRecord]:
+        return await self._repository.list(limit, offset)
 
 
 class WorkerNotFoundError(ForgeError):

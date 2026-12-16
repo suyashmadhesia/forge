@@ -39,6 +39,14 @@ class Database:
         async with self._sessions() as session, session.begin():
             yield session
 
+    def record_pool_metrics(self) -> None:
+        from forge.infrastructure.telemetry.metrics import DATABASE_POOL
+
+        pool = self._engine.pool
+        if hasattr(pool, "checkedout") and hasattr(pool, "checkedin"):
+            DATABASE_POOL.labels(state="checked_out").set(pool.checkedout())
+            DATABASE_POOL.labels(state="available").set(pool.checkedin())
+
     async def close(self) -> None:
         await self._engine.dispose()
 

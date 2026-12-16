@@ -56,7 +56,11 @@ class ExecutionRepository(Protocol):
     ) -> list[TaskExecutionRecord]: ...
 
     async def list_events(
-        self, workspace_id: uuid.UUID, execution_id: uuid.UUID
+        self,
+        workspace_id: uuid.UUID,
+        execution_id: uuid.UUID,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[ExecutionEventRecord]: ...
 
 
@@ -87,9 +91,13 @@ class ExecutionService:
         return await self._repository.list_tasks(workspace_id, execution_id)
 
     async def list_events(
-        self, workspace_id: uuid.UUID, execution_id: uuid.UUID
+        self,
+        workspace_id: uuid.UUID,
+        execution_id: uuid.UUID,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[ExecutionEventRecord]:
-        return await self._repository.list_events(workspace_id, execution_id)
+        return await self._repository.list_events(workspace_id, execution_id, limit, offset)
 
 
 class ExecutionNotFoundError(ForgeError):

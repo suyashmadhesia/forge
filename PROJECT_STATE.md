@@ -45,6 +45,9 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 - Implemented M5 OpenAI-only provider through `langchain-openai`, async text/structured output, timeout/retry configuration, context budgets, tool permissions, token usage normalization, fake provider tests, and real-call example.
 - Implemented M6 structured JSON logs, request/execution correlation, OpenTelemetry spans, Prometheus metrics, OTLP collector, Grafana dashboard, and operational observability guide.
 - Verified `/metrics`, Prometheus `up{job="forge-api"}=1`, and Grafana health in Docker.
+- Reviewed the M1–M6 runtime and fixed confirmed correctness defects: retry-aware execution reconciliation, cancelled expired-lease recovery, concurrent idempotent starts, exact-attempt/unexpired-lease checkpoint guards, and per-request OpenAI output-token limits. Consolidated scheduler/recovery reconciliation in `repositories/reconciliation.py`; no broad cosmetic refactor or file deletion was justified.
+- Replaced scheduler/worker placeholders with real process entrypoints: bounded worker polling/execution, independent worker heartbeat, configurable lease renewal, bounded scheduler recovery, SIGINT/SIGTERM handling, graceful worker drain, and explicit trusted-module handler loading. Added separate Compose scheduler/worker services and fixed heartbeat timestamp refresh after SQLAlchemy flush.
+- Completed the M5/M6 implementation gaps: provider-neutral/OpenAI streaming with interruption progress, tool call/time budgets, known-cost budgets, durable per-task/execution AI usage events, bounded event/worker inspection, queue/capacity/pool/outbox metrics, Prometheus scrape/alert configuration, local retained Tempo traces, and operational runbooks.
 
 ## 2. Current repository contents
 
@@ -55,7 +58,7 @@ This is the current handoff checkpoint. Read it with `AGENTS.md` and `ARCHITECTU
 | `BACKEND_IMPLEMENTATION_PLAN.md` | Detailed sprint and milestone plan | Current proposed execution baseline |
 | `PROJECT_STATE.md` | Current progress and next-action handoff | Current |
 
-Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/`, `forge/core/`, `forge/runtime/`, `forge/recovery/`, `forge/ai/`, `deploy/`, `migrations/`, `examples/`, `tests/`, and `docs/`. M4/M5/M6 are locally validated; production/AWS failure drills and retained trace backend remain hardening.
+Additional implemented paths: `pyproject.toml`, `uv.lock`, `Dockerfile`, `compose.yaml`, `Makefile`, `.github/workflows/ci.yml`, `apps/`, `forge/settings.py`, `forge/application/`, `forge/infrastructure/`, `forge/core/`, `forge/runtime/`, `forge/recovery/`, `forge/ai/`, `deploy/`, `migrations/`, `examples/`, `tests/`, and `docs/`. M4/M5/M6 implementation slices are locally validated; production/AWS failure drills and production trace retention remain hardening.
 
 ## 3. Active decisions and constraints
 
@@ -81,13 +84,15 @@ Passed locally on 2026-12-16:
 
 - `uv sync --frozen` — installed locked dependencies; host Python 3.13.2.
 - `uv run ruff format --check .` and `uv run ruff check .` — passed.
-- `uv run mypy` — passed, 86 source files after M6 observability implementation.
-- `uv run pytest tests/unit -v` — 23 passed, including AI adapter, context budget, tool permission, and fake-provider tests.
-- `docker compose --profile test run --rm --build test` — 19 integration tests passed, adding timeout, active cancellation, outbox retry, and failure-matrix behavior.
+- `uv run mypy` — passed, 87 source files after the correctness review.
+- `uv run pytest tests/unit -q` — 30 passed, including streaming interruption, cost/tool budgets, trusted handler loading, and process polling.
+- `docker compose --profile test run --rm --build test` — 25 integration tests passed, including durable AI recovery/usage aggregation, bounded inspection, worker-process execution/drain, and concurrency/recovery suites. Lifecycle testing exposed and fixed heartbeat timestamp refresh; pool instrumentation was corrected to use the actual async pool interface.
 - Real Compose migration/API demo — create returned 201/version 1, publish returned 201/version 2, get returned 200/version 2.
 - `docker compose config --quiet` and `docker compose build` — passed; image Python 3.12.16, user `10001:10001`.
 - `docker compose --profile test run --rm --build test` — 1 real PostgreSQL integration test passed through pooled asyncpg and SQLAlchemy.
 - `docker compose up -d --build postgres api` plus readiness request — returned `{"status":"ready","database":"up"}`; Docker health became `healthy`.
+- `docker compose up -d --build postgres migrate api scheduler worker` plus readiness request — all processes started and API returned ready. `docker compose stop scheduler worker` logged `scheduler_stopped` and `worker_drained`.
+- `docker compose --profile observability up -d --build` — API/scheduler/worker metrics returned queue, pool, and capacity series; Tempo `/ready` returned 200, Grafana health returned database `ok`, and Prometheus reported all three Forge scrape targets `up=1`.
 
 GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate is claimed. Initial setup failures (missing test transport, test-image dependencies/source paths) were corrected and rerun successfully.
 
@@ -95,12 +100,11 @@ GitHub Actions is configured but has not run remotely. No M1–M8 runtime gate i
 
 1. Build a versioned benchmark harness capturing workload, environment, configuration, raw results, and percentiles.
 2. Measure PostgreSQL claim contention, worker scaling, queue age, recovery time, and event-loop responsiveness.
-3. Add queue-age/worker-capacity/database-pool metrics and configure a retained production trace backend.
-4. Do not claim the 1,000 DAG/s target without representative AWS evidence.
+3. Do not claim the 1,000 DAG/s target without representative AWS evidence.
 
 ## 6. Open blockers and risks
 
-- No immediate implementation blocker.
+- No immediate implementation blocker. Workers require trusted application modules configured through `FORGE_WORKER_HANDLER_MODULES`; the base image intentionally has no application handlers.
 - Remote CI evidence requires a GitHub remote and workflow run; local equivalents passed.
 - API readiness maps connection `OSError` and acquisition/command `TimeoutError` to 503; broader database failure mapping will be expanded with M2.
 - AWS capacity targets are unbenchmarked. Pool defaults are safety bounds, not production sizing; total replica/RDS Proxy budgets remain open.
